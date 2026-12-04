@@ -60,5 +60,24 @@ class GainCalibrationModeTest(unittest.TestCase):
                             protocol.cmd_gain_calibration(full.cal_gains, s))
 
 
+class DepthLimitTest(unittest.TestCase):
+    def check(self, enabled, depth):
+        protocol.check_depth(protocol.Settings(enabled=enabled, depth=depth))
+
+    def test_limits_per_channel_count(self):
+        for enabled, limit in [([True, False, False, False], 65024),
+                               ([True, True, False, False], 32256),
+                               ([True, True, True, False], 15872),
+                               ([True, True, True, True], 15872)]:
+            with self.subTest(enabled=enabled):
+                self.check(enabled, limit)
+                with self.assertRaises(ValueError):
+                    self.check(enabled, limit + protocol.DEPTH_STEP)
+
+    def test_depth_must_be_whole_packets(self):
+        with self.assertRaises(ValueError):
+            self.check([True, False, False, False], 5000)
+
+
 if __name__ == "__main__":
     unittest.main()

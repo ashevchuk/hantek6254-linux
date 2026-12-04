@@ -133,6 +133,22 @@ Several steps use Java `float` arithmetic; `protocol.py` reproduces it
 6. Volts = `(code - zero) * V/div * probe / 31`. The SDK divides by 31,
    not 32 (8 divisions of 32 codes would be 256).
 
+### Record length
+
+The 64K-byte ring buffer is shared by the channels read. A record of N
+samples per channel uses N as the window depth in command `0x10`, as the
+sample count in the start address and as the read length (`0x05` takes
+N x channels read / 2). The Android SDK fixes N at 4096; the Windows driver
+(`HTHardDll.dll`, `dsoHTGetData`) reads `nReadDataLen` and uses the same
+address formula with the window depth `nBufferLen`, and rounds the start
+address to a multiple of 8, which this tool does not.
+
+A record filling the whole buffer starts with stale data (seen with 2 and
+4 channels read, at several timebases). Keeping one 512-sample packet per
+channel free gives seamless records: up to 65024 samples with one channel,
+32256 with two, 15872 with three or four, verified by fitting the edges of
+a 1 kHz square over the whole record (residuals within 0.6 sample).
+
 The device holds a finished capture until the next start command, so every
 capture after the first needs `03` again; the Windows software sends it
 before each capture.

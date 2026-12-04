@@ -50,7 +50,9 @@ python3 hantek6254.py capture -o run.csv \
 - Per-channel options accept one value for all channels or four values,
   e.g. `--vdiv 50mV,1V,1V,1V`.
 
-Each capture is 4096 samples per channel. The CSV header records the
+Each capture is 4096 samples per channel by default; `--depth` takes up to
+65024 samples with one channel, 32256 with two and 15872 with three or
+four (multiples of 512). The CSV header records the
 device, calibration mode, sample rate, trigger state and every channel
 setting; columns are `time_s` (0 at the trigger) and `chN_v`.
 

@@ -148,6 +148,7 @@ class Hantek6254:
 
     def configure(self, s: Settings) -> int:
         """Apply settings and arm a capture (q.d); returns the sampling mode."""
+        protocol.check_depth(s)
         mode = protocol.sampling_mode(s.mask, s.timebase)
         self._command(protocol.cmd_mode(self.fpga))
         self._command(protocol.cmd_adc_trim(self.pcb, mode))
@@ -190,7 +191,7 @@ class Hantek6254:
         if pointer < 0:
             raise OSError(f"capture pointer overflows the SDK arithmetic: {reply[:5].hex()}")
         order, n = protocol.read_layout(s.mask)
-        samples = protocol.DEFAULT_DEPTH
+        samples = s.depth
         self._command(protocol.cmd_read_address(protocol.start_address(s, pointer, self.fpga)))
         length = n * samples
         self._command(protocol.cmd_read(length))

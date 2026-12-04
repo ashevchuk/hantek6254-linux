@@ -57,7 +57,12 @@ def build_settings(args) -> tuple:
         trigger_source=source,
         trigger_level=trigger_code,
         trigger_position=args.position,
+        depth=args.depth,
     )
+    try:
+        protocol.check_depth(s)
+    except ValueError as e:
+        sys.exit(str(e))
     return s, probe
 
 
@@ -145,6 +150,9 @@ def main() -> None:
     cap.add_argument("--trigger-level", type=float, default=0.0, help="volts at the probe tip")
     cap.add_argument("--slope", default="rising", choices=protocol.SLOPES)
     cap.add_argument("--position", type=int, default=50, help="percent of the record before the trigger")
+    cap.add_argument("--depth", type=int, default=protocol.DEFAULT_DEPTH,
+                     help="samples per channel, multiple of 512: up to 65024 with 1 channel, "
+                          "32256 with 2, 15872 with 3 or 4")
     cap.add_argument("--count", type=int, default=1, help="number of captures in normal/auto sweep")
     cap.add_argument("--timeout", type=float, default=10.0, help="seconds to wait for each capture")
     cap.add_argument("--sdk-gain-calibration", action="store_true",

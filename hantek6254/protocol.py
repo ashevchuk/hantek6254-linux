@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 
 CHANNELS = 4
 DEFAULT_DEPTH = 4096
+RING_BUFFER_BYTES = 0x10000  # shared by the interleaved channels (HTHardDll FUN_10001460)
+DEPTH_STEP = 512  # record lengths are whole USB packets
 FPGA_NEW_PROTOCOL = 0xB002
 TIMEBASE_500NS = 7  # the fastest timebases (<= this) run in 1- or 2-channel ADC modes
 
@@ -453,6 +455,23 @@ def _timebase_lag(timebase: int, mode: int, fpga_version: int) -> int:
     return java_int(_fpga_delay(fpga_version) / scale) if scale > 0 else 0
 
 
+def max_depth(mask: int) -> int:
+    """Longest seamless record per channel.
+
+    A record that fills the whole ring buffer starts with stale data (seen on
+    hardware with 2 and 4 channels read); keeping one USB packet per channel
+    free avoids it at every tested timebase.
+    """
+    _, n = read_layout(mask)
+    return RING_BUFFER_BYTES // n - DEPTH_STEP if n else 0
+
+
+def check_depth(s: Settings) -> None:
+    limit = max_depth(s.mask)
+    if s.depth % DEPTH_STEP or not DEPTH_STEP <= s.depth <= limit:
+        raise ValueError(f"depth must be a multiple of {DEPTH_STEP} up to {limit} for these channels")
+
+
 def read_layout(mask: int) -> tuple:
     """Channels in buffer order and the interleave factor (3 channels read as 4)."""
     enabled = [ch for ch in range(CHANNELS) if (mask >> ch) & 1]
@@ -469,7 +488,9 @@ def start_address(s: Settings, pointer: int, fpga_version: int) -> int:
     write_pos = (pointer >> 16) & 0xFFFF
     phase = (pointer >> 32) & 0xFFFF
     _, n = read_layout(s.mask)
-    samples = DEFAULT_DEPTH  # g.h, samples per channel the SDK reads
+    # The Windows driver reads nReadDataLen samples, equal to the window depth here;
+    # the Android SDK fixes both at 4096.
+    samples = s.depth
     address = java_int(write_pos - n * ((1.0 - fraction) * s.depth + fraction * samples))
     if address < 0:
         address += ADDRESS_WRAP
