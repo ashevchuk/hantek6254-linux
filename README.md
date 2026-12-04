@@ -186,6 +186,8 @@ command encoding is tested against the recorded SDK traffic by
 | `continuous` | on: auto sweep, off: normal sweep |
 | `buffersize` | 4096, 8192, 15872, 32256 or 65024 samples per channel |
 | `peakdetection` | peak detect |
+| `filter` | bandwidth limit, per channel group; without a group, for all channels |
+| `samplerate` | set: any rate up to 125 MSa/s as a 125 MHz divider (instead of `timebase`); get: the actual rate |
 | `limit_frames`, `limit_samples`, `limit_msec` | end of acquisition |
 
 ```
