@@ -1,7 +1,7 @@
 From ce6a41fb1ccd6404547d6d3eaca35fe476a0b20e Mon Sep 17 00:00:00 2001
 From: Andrew Shevchuk <dev.ashevchuk@gmail.com>
 Date: Fri, 4 Dec 2026 23:06:30 +0200
-Subject: [PATCH 4/6] hantek-6xx4: Add roll mode for 500 ms/div and slower.
+Subject: [PATCH 4/7] hantek-6xx4: Add roll mode for 500 ms/div and slower.
 
 From 500 ms/div the device streams into its ring buffer, as in the vendor
 SDK; every 100 ms the driver reads what was written since the previous

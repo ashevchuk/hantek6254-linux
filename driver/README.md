@@ -12,6 +12,7 @@ It will also be offered upstream through a libsigrok fork.
 | 0004 | roll mode from 500 ms/div, timebases to 1000 s/div, `limit_samples`, `limit_msec` |
 | 0005 | peak detection |
 | 0006 | bandwidth limit (`filter`), sample rate as a 125 MHz divider (`samplerate`), unsigned capture pointer |
+| 0007 | acquisition stop handled in the session thread (stopping from PulseView's GUI thread) |
 
 ## Build
 

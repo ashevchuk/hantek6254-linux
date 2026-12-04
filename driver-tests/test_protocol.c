@@ -21,6 +21,8 @@ int std_session_send_df_frame_end(const struct sr_dev_inst *sdi) { (void)sdi; re
 int sr_session_send(const struct sr_dev_inst *sdi, const struct sr_datafeed_packet *packet)
 { (void)sdi; (void)packet; return 0; }
 int sr_dev_acquisition_stop(struct sr_dev_inst *sdi) { (void)sdi; return 0; }
+int std_session_send_df_end(const struct sr_dev_inst *sdi) { (void)sdi; return 0; }
+int sr_session_source_remove(struct sr_session *session, int fd) { (void)session; (void)fd; return 0; }
 int sr_analog_init(struct sr_datafeed_analog *analog, struct sr_analog_encoding *encoding,
 		struct sr_analog_meaning *meaning, struct sr_analog_spec *spec, int digits)
 { (void)analog; (void)encoding; (void)meaning; (void)spec; (void)digits; return 0; }
