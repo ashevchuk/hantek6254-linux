@@ -7,6 +7,7 @@ import sys
 import time
 from pathlib import Path
 
+import calibration
 import protocol
 from device import Hantek6254
 from usbfs import UsbfsTransport
@@ -16,6 +17,7 @@ ROLL_POLL_S = 0.1  # the SDK reads roll data every 100 ms
 # After relays and offset DACs change, the input drifts for a few ms; a capture
 # armed by configure() records that drift, so it is discarded by re-arming.
 FRONTEND_SETTLE_S = 0.2
+OFFSET_SETTLE_S = 0.1  # after an offset DAC change, before the capture that measures it
 
 
 def cmd_info(_args) -> None:
@@ -188,6 +190,49 @@ def cmd_capture(args) -> None:
                   f"triggered: {'yes' if capture.triggered else 'no'}")
 
 
+def cmd_calibrate(args) -> None:
+    channels = [int(c) - 1 for c in args.channels.split(",")]
+    if any(ch not in range(protocol.CHANNELS) for ch in channels):
+        sys.exit(f"--channels: expected 1..{protocol.CHANNELS}, got {args.channels}")
+    output = Path(args.output)
+    if output.exists():
+        sys.exit(f"refusing to overwrite {output}")
+    base = calibration.decode_image(Path(args.base).read_bytes()) if args.base else None
+    results = {}
+    with UsbfsTransport() as transport:
+        device = Hantek6254(transport)
+        device.open()
+        if base is None:
+            base = device.stored_offsets
+        # The gain correction pivots on the zero level, so it would shift the codes
+        # the search measures; the offset table describes the uncorrected front end.
+        device.cal_gains = [protocol.CAL_GAIN_UNITY] * len(device.cal_gains)
+        for ch in channels:
+            for vdiv in calibration.VDIV_ROWS:
+                for timebase in calibration.TIMEBASE_STEPS:
+                    s = protocol.Settings(enabled=[c == ch for c in range(protocol.CHANNELS)],
+                                          vdiv=[vdiv] * protocol.CHANNELS, timebase=timebase)
+                    device.configure(s)
+                    time.sleep(FRONTEND_SETTLE_S)
+
+                    def measure(dac: int) -> int:
+                        device.set_offset_dac(ch, dac)
+                        time.sleep(OFFSET_SETTLE_S)
+                        device.rearm(s)
+                        codes = device.read_capture(s, wait_ready(device, args.timeout)).channels[ch]
+                        return sum(codes) / len(codes)
+
+                    point = calibration.calibrate_point(measure)
+                    results[(ch, vdiv, timebase)] = point
+                    i = calibration.table_index(ch, vdiv, timebase)
+                    old = (base[i] - calibration.STORE_BIAS, base[i + 1] - calibration.STORE_BIAS)
+                    print(f"CH{ch + 1} {protocol.VDIVS[vdiv]:>5}/div {protocol.TIMEBASES[timebase]:>5}/div: "
+                          f"code 0 -> {point[0]:5d} (was {old[0]:5d}, {point[0] - old[0]:+d}), "
+                          f"code 255 -> {point[1]:5d} (was {old[1]:5d}, {point[1] - old[1]:+d})", flush=True)
+    output.write_bytes(calibration.encode_image(calibration.store(base, results)))
+    print(f"{output}: offset table with {len(results) * 2} new values; the EEPROM is unchanged")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(required=True)
@@ -241,6 +286,13 @@ def main() -> None:
     cap.add_argument("--timeout", type=float, default=10.0, help="seconds to wait for each capture")
     cap.add_argument("--sdk-gain-calibration", action="store_true",
                      help="decode the EEPROM gain table like the Android SDK, which drops most of it")
+    cal = sub.add_parser("calibrate", help="zero-offset self-calibration into a table file (inputs at 0 V)")
+    cal.set_defaults(func=cmd_calibrate)
+    cal.add_argument("-o", "--output", required=True, help="table image to write (1154 bytes, EEPROM 0x1600)")
+    cal.add_argument("--channels", default="1,2,3,4", help="channels to calibrate, e.g. 1,2")
+    cal.add_argument("--base", help="table image to start from, e.g. the output of an earlier run; "
+                                    "default: the table in the EEPROM")
+    cal.add_argument("--timeout", type=float, default=5.0, help="seconds to wait for each capture")
     args = parser.parse_args()
     args.func(args)
 

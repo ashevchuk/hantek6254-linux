@@ -143,10 +143,24 @@ tool applies the full gain table, as Hantek's Windows software does.
 Hantek's Android SDK decodes that table with a bug and drops most of it;
 `--sdk-gain-calibration` reproduces that behaviour for comparison.
 
-If the zero level is off on all ranges, run the self-calibration of
-Hantek's Windows software with the inputs disconnected; it rewrites the
-offset table in the EEPROM, and this tool picks the new table up. Back the
-EEPROM up first (see `backup/`).
+If the zero level is off on all ranges, recalibrate the offset table:
+
+```
+sudo python3 hantek6254.py calibrate --channels 1,2 -o cal.bin
+sudo python3 hantek6254.py calibrate --channels 3,4 --base cal.bin -o cal-all.bin
+```
+
+The calibrated channels must be at 0 V: probe tips clipped to their ground
+leads, or the inputs left open. Channels can be done in several runs, each
+starting from the previous file with `--base`; each channel takes about a
+minute. The command prints the new and the stored values and writes the
+table to a file only; the EEPROM is not changed. See
+`docs/protocol.md#self-calibration` for the method and how the result
+compares with the vendor's.
+
+Hantek's Windows software has the same self-calibration and writes its
+result to the EEPROM, which this tool then picks up. Back the EEPROM up
+first (see `backup/`).
 
 ## Firmware images
 
@@ -221,7 +235,8 @@ on that (an issue of the output module), so use `-O analog` or `-O srzip`.
 ## Safety
 
 The capture utility never writes the EEPROM or the FPGA flash and sends no
-command outside the sequences recorded from the vendor SDK. Only
+command outside the sequences recorded from the vendor SDK; `calibrate`
+sends the SDK's offset DAC command with the values it searches. Only
 `backup/tools/restore_calibration.py --write` writes the EEPROM, and only
 the calibration block, with a read-back check.
 

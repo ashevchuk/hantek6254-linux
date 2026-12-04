@@ -64,6 +64,49 @@ non-unity values are lost. The Windows software sends the full table.
 `protocol.decode_gains` is the plain decode (default);
 `decode_gains_like_sdk` reproduces the SDK.
 
+### Self-calibration
+
+The calibrated rows hold, per channel and ADC mode, the offset DAC values
+that put a 0 V input at screen code 0 (k = 0) and 255 (k = 1). The offset
+DAC command is `cc 00 lo hi` with `cc` = 0, 1, 2, 4 for CH1..CH4 (the same
+command `configure` sends); the code rises with the DAC value, about 0.0096
+codes per step, and settles within 20 ms of a change. Every stored value is
+the DAC value plus 5 (the SDK's EEPROM write adds it; the marker excepted).
+
+The Android SDK (`t`, `q` in `ht6000api`) calibrates one channel at a time
+on 100 mV, 1 V and 10 V/div at 200 ns, 500 ns and 1 us/div (ADC modes
+1, 2, 4): it bisects the DAC value in 10000..60000 until the integer mean
+code of a capture is 10, then 245, and extrapolates linearly to 0 and 255.
+That changes 72 values for four channels, the same 72 Hantek's Windows
+software changed on the tested unit.
+
+Two things make that result inaccurate, and `calibrate` differs from the
+SDK in both:
+
+- The gain correction (`0x1E`) scales the codes around the configured zero
+  level, so with a non-unity gain table the codes measured at 10 and 245
+  are not those of the front end. `calibrate` sends unity gains. A table
+  calibrated with the gain correction active put the zero up to 25 codes
+  off.
+- The integer mean is truncated, and the trace moves in raw ADC steps of
+  1.28 codes, so both bisected points end about half a code high. The
+  ranges below 100 mV/div are derived from the 100 mV row with divisors up
+  to 50 (`_OFFSET_INTERPOLATION`), which turned that into up to 37 codes on
+  2 mV/div. `calibrate` measures the mean code at about 30 DAC values
+  across the unclipped range and fits a straight line.
+
+Measured zero error (grounded input, zero level requested at codes 20, 128
+and 235, all channels, 200 ns .. 200 us/div; worst case per group):
+
+| Table | 20 mV .. 10 V/div | 2 and 5 mV/div |
+|---|---|---|
+| Hantek Windows self-calibration | within 2.6 codes | up to 8.4 codes, either sign |
+| `calibrate` | within 1.2 codes | +2 .. +10 codes |
+| SDK method, gain correction active | up to 25 codes | up to 38 codes |
+
+The calibrated values of `calibrate` and of the Windows software agree
+within about 100 DAC steps (one code).
+
 ## Settings and ADC modes
 
 Indices follow the SDK enums: timebase 0..35 = 2 ns .. 1000 s per

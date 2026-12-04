@@ -386,7 +386,11 @@ def cmd_channel_offset(cal: list, s: Settings, ch: int, mode: int) -> bytes:
         low, high = at(vdiv, 0), at(vdiv, 1)
     span = f32(f32(float(high - low)) * f32(1.0))
     value = f32(f32(f32(span / f32(255.0)) * f32(float(level))) + f32(float(low)))
-    dac = java_short(java_int(value))
+    return cmd_offset_dac(ch, java_short(java_int(value)))
+
+
+def cmd_offset_dac(ch: int, dac: int) -> bytes:
+    """Offset DAC value of one channel (v.b(int, int))."""
     code = 0 if ch == 0 else 1 << (ch - 1)
     return bytes([code, 0, dac & 0xFF, (dac >> 8) & 0xFF])
 

@@ -75,6 +75,7 @@ class Hantek6254:
         self.fpga = None
         self.pcb = None
         self.cal_offsets = None
+        self.stored_offsets = None
         self.cal_gains = None
         self.offsets_calibrated = False
 
@@ -131,6 +132,7 @@ class Hantek6254:
             self._command(payload)
         offsets = self._read_calibration(CAL_OFFSET_ADDR, protocol.CAL_OFFSET_LEN)
         raw_offsets = [int.from_bytes(offsets[2 * i:2 * i + 2], "little") for i in range(protocol.CAL_OFFSET_LEN)]
+        self.stored_offsets = raw_offsets
         self.offsets_calibrated = raw_offsets[-1] == protocol.CAL_OFFSET_VALID
         self.cal_offsets = protocol.sanitize_offsets(raw_offsets)
         gains = self._read_calibration(CAL_GAIN_ADDR, protocol.CAL_GAIN_LEN)
@@ -220,6 +222,9 @@ class Hantek6254:
         self._command(protocol.cmd_read_address(address))
         order, _ = protocol.read_layout(s.mask)
         return self._by_channel(s, order, self._read_block(n, count), count)
+
+    def set_offset_dac(self, ch: int, dac: int) -> None:
+        self._command(protocol.cmd_offset_dac(ch, dac))
 
     def rearm(self, s: Settings) -> None:
         self._command(protocol.cmd_start(s.auto_sweep))
