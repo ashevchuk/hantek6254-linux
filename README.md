@@ -154,7 +154,9 @@ The calibrated channels must be at 0 V: probe tips clipped to their ground
 leads, or the inputs left open. Channels can be done in several runs, each
 starting from the previous file with `--base`; each channel takes about a
 minute. The command prints the new and the stored values and writes the
-table to a file only; the EEPROM is not changed. See
+table to a file only; the EEPROM is not changed. To store the table in the
+EEPROM, use `backup/tools/restore_calibration.py --image` (see
+`backup/README.md`). See
 `docs/protocol.md#self-calibration` for the method and how the result
 compares with the vendor's.
 
@@ -238,7 +240,8 @@ The capture utility never writes the EEPROM or the FPGA flash and sends no
 command outside the sequences recorded from the vendor SDK; `calibrate`
 sends the SDK's offset DAC command with the values it searches. Only
 `backup/tools/restore_calibration.py --write` writes the EEPROM, and only
-the calibration block, with a read-back check.
+the calibration block, after saving the current one and with a read-back
+check.
 
 ## License
 

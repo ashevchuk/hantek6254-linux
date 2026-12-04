@@ -93,11 +93,26 @@ The SDK adds 5 to each value when it saves its own self-calibration result;
 that belongs to its calibration algorithm. The restore writes the backup
 byte for byte, because the backup already holds the stored values.
 
-The write path has not been exercised on hardware: the device matched the
-backup whenever it was checked, so only the comparison and the refusal of a
-corrupted image were tested.
+The write path was tested on hardware with a round trip: a table from
+`calibrate` was written with `--image`, read back, and used by the capture
+tool; then `data` was restored, after which a full dump matched
+`data/SHA256SUMS`.
 
 Pass `data-factory-2016` instead of `data` to go back to the factory table.
+Move `data/calibration_1600.before-restore.bin` out of the backup folder
+after a restore; the next restore refuses to run while it exists.
+
+## Write a table from `calibrate`
+
+```
+sudo python3 tools/restore_calibration.py --image /path/to/cal.bin          # compare only
+sudo python3 tools/restore_calibration.py --image /path/to/cal.bin --write
+```
+
+The image must be 1154 bytes and end with the marker `0xFBCF`; it already
+holds the stored values (the +5 included). The current device table is
+saved next to the image as `<image>.before-write.bin` first, and the write
+is verified by reading it back.
 
 ## Raw images
 
