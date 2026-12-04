@@ -59,6 +59,7 @@ def build_settings(args) -> tuple:
         trigger_level=trigger_code,
         trigger_position=args.position,
         depth=args.depth,
+        peak_detect=args.peak_detect,
     )
     try:
         protocol.check_depth(s)
@@ -101,7 +102,8 @@ def write_csv(path: Path, device: Hantek6254, s: protocol.Settings, probe: list,
     channels = sorted(capture.channels)
     with path.open("w") as f:
         write_header(f, "capture", device, s, probe, capture.sample_rate, args.timebase, (
-            f"sweep: {args.sweep}, triggered: {'yes' if capture.triggered else 'NO'}",
+            f"sweep: {args.sweep}, triggered: {'yes' if capture.triggered else 'NO'}, "
+            f"peak detect: {'on, samples alternate maximum and minimum' if s.peak_detect else 'off'}",
             f"trigger: CH{args.trigger_source} {args.slope} at {args.trigger_level:g} V "
             f"(code {s.trigger_level}), position {s.trigger_position}% (t=0 at sample {trigger_index})"))
         f.write("time_s," + ",".join(f"ch{ch + 1}_v" for ch in channels) + "\n")
@@ -114,7 +116,7 @@ def write_csv(path: Path, device: Hantek6254, s: protocol.Settings, probe: list,
 
 def cmd_roll(args) -> None:
     args.sweep, args.position, args.trigger_source, args.trigger_level, args.slope = "auto", 50, 1, 0.0, "rising"
-    args.depth = protocol.DEFAULT_DEPTH
+    args.depth, args.peak_detect = protocol.DEFAULT_DEPTH, False
     s, probe = build_settings(args)
     s.roll = True
     path = Path(args.output)
@@ -209,6 +211,8 @@ def main() -> None:
     cap.add_argument("--depth", type=int, default=protocol.DEFAULT_DEPTH,
                      help="samples per channel, multiple of 512: up to 65024 with 1 channel, "
                           "32256 with 2, 15872 with 3 or 4")
+    cap.add_argument("--peak-detect", action="store_true",
+                     help="let the FPGA keep the extremes between samples (vendor Windows option)")
     cap.add_argument("--count", type=int, default=1, help="number of captures in normal/auto sweep")
     cap.add_argument("--timeout", type=float, default=10.0, help="seconds to wait for each capture")
     cap.add_argument("--sdk-gain-calibration", action="store_true",

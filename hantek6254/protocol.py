@@ -66,6 +66,7 @@ class Settings:
     trigger_position: int = 50  # percent of the record before the trigger
     depth: int = DEFAULT_DEPTH
     roll: bool = False
+    peak_detect: bool = False
 
     @property
     def mask(self) -> int:
@@ -278,6 +279,9 @@ def cmd_frontend(s: Settings) -> list:
     return [first, second]
 
 
+PEAK_DETECT_BIT = 0x40
+
+
 def cmd_channel_select(s: Settings, mode: int) -> bytes:
     mask, tb, src = s.mask, s.timebase, s.trigger_source
     count = bin(mask).count("1")
@@ -305,6 +309,9 @@ def cmd_channel_select(s: Settings, mode: int) -> bytes:
     else:
         source_slot = 0
     i12 = 63 & (((mask & 15) << 2) | (i7 & 3))
+    # Bit 6 enables peak detect; the Windows driver sets it (FUN_10008900 in
+    # HTHardDll.dll), the Android SDK masks the byte to 6 bits.
+    i12 |= PEAK_DETECT_BIT if s.peak_detect else 0
     return bytes([0x12, 0, i12 & 0xFF, (i12 >> 8) & 0xFF, i8 & 3, ((source_disabled << 2) | source_slot) & 0xFF])
 
 

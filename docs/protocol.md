@@ -153,6 +153,21 @@ The device holds a finished capture until the next start command, so every
 capture after the first needs `03` again; the Windows software sends it
 before each capture.
 
+## Peak detect
+
+Bit 6 of byte 2 of command `0x12` enables peak detect. The Windows driver
+sets it from the `nPeak` argument of `dsoHTSetRamAndTrigerControl`; the
+Android SDK masks that byte to 6 bits and never enables it. The header
+declares `dsoHTSetPeakDetect`, but this DLL does not export it, and
+`dsoHTClosePeakDetect` is an empty stub.
+
+On hardware, a 1 kHz square at 200 ms/div (1250 Sa/s) aliases to an
+irregular pattern without peak detect; with it every pair of samples holds
+one maximum and one minimum, on 1, 2 and 4 channels. The order within the
+pair varied between captures (maximum first in some, minimum first in
+others); the Windows driver rounds the read start address to a multiple
+of 8, which may fix the order, but that is not verified.
+
 ## Roll mode
 
 From 500 ms/div the SDK starts the capture with flag bit 1 set
@@ -173,8 +188,10 @@ waiting for a ready status (SDK `v.b(short[]..., g)`; the Windows driver's
 5. `0E 00 <last:2>`, then `05 00 <length/2:2>` and the bulk packets, as in
    a normal capture; the last position becomes the write position.
 
-Verified on hardware: 150 s of a 1 Hz pulse at 500 ms/div, every period
-exactly 500 samples across about 1500 reads.
+Verified on hardware with the PPS output of a GPS receiver (1 Hz, 100 ms
+pulses) for 150 s at 500 ms/div: every period exactly 500 samples across
+about 1500 reads, so no sample was lost or repeated and the sample clock is
+within about 13 ppm (one 2 ms sample over 150 s).
 
 ## Behaviour seen on hardware
 

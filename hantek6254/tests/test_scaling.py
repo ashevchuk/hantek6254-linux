@@ -79,5 +79,15 @@ class DepthLimitTest(unittest.TestCase):
             self.check([True, False, False, False], 5000)
 
 
+class PeakDetectTest(unittest.TestCase):
+    def test_peak_detect_sets_bit_6_of_channel_select(self):
+        s = protocol.Settings(enabled=[True, True, True, True], timebase=17)
+        plain = protocol.cmd_channel_select(s, 4)
+        s.peak_detect = True
+        peak = protocol.cmd_channel_select(s, 4)
+        self.assertEqual(plain[2] | 0x40, peak[2])
+        self.assertEqual(plain[:2] + plain[3:], peak[:2] + peak[3:])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -66,6 +66,14 @@ Run the tests (no hardware needed):
 cd hantek6254 && python3 -m unittest discover -s tests
 ```
 
+## Peak detect
+
+`--peak-detect` makes the FPGA keep the extremes between samples, so pulses
+shorter than the sample interval stay visible on slow timebases. The
+record then alternates the maximum and the minimum of each interval; which
+of the two comes first differs between captures, so read the record in
+pairs.
+
 ## Roll mode
 
 For slow signals (500 ms/div to 1000 s/div) `roll` records continuously
