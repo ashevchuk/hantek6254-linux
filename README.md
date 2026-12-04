@@ -74,6 +74,20 @@ Run the tests (no hardware needed):
 cd hantek6254 && python3 -m unittest discover -s tests
 ```
 
+## Sample rate and bandwidth
+
+- `--sample-rate HZ` sets the sample rate directly instead of
+  `--timebase`, up to 125 MSa/s: the scope divides 125 MHz, and the
+  nearest available rate is used and written to the CSV header (for
+  example 3 MSa/s gives 2.976 MSa/s). The 250 MSa/s - 1 GSa/s rates come
+  only through the fast timebases.
+- `--bandwidth-limit on` (one value or per channel) switches in the front
+  end's bandwidth limit, about 30-35 MHz on the tested unit; it slows
+  edges and removes ringing and high-frequency pickup.
+
+In the interleaved modes (250 MSa/s and faster) the trigger edge lands up
+to 9 samples before t = 0; see `docs/protocol.md`.
+
 ## Input ranges
 
 Choose `--vdiv` (and `--probe`) per channel so that each signal stays on

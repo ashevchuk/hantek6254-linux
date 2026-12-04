@@ -101,7 +101,7 @@ Order, all bulk commands; mode as above:
 7. Front end: `08 00 c0 c1 c2 c3 01 00`, 4 ms, then each byte `& 0x86`
    with `.. 01 01`, then 50 ms. Per channel: bit 1 always, bit 2 DC
    coupling, bits 3/4 range above 100 mV/div, bits 5/6 range above
-   1 V/div.
+   1 V/div, bit 7 bandwidth limit (see below).
 8. The five `0x08` ADC writes again.
 9. `12 00 ...`: channel mask, mode and trigger source slot.
 10. Per channel, code `00`/`01`/`02`/`04` for channels 1-4: offset DAC
@@ -118,9 +118,11 @@ Several steps use Java `float` arithmetic; `protocol.py` reproduces it
 
 1. `06 00`, reply LE16 status: bit 1 ready, bit 0 triggered. Poll until
    ready (the SDK polls every 3 ms).
-2. `0D 00`, reply 5 bytes: capture pointer. The SDK sums the low 4 bytes
-   in a 32-bit int, so a pointer with bit 31 set becomes negative and the
-   capture is abandoned.
+2. `0D 00`, reply 5 bytes: bytes 0-1 trigger address, 2-3 write address,
+   4 phase. The SDK sums the low 4 bytes in a signed 32-bit int and
+   abandons the capture when the write address is 0x8000 or above; on
+   hardware that was 65 of 180 captures (36 %). This tool reads the reply
+   unsigned and keeps those captures.
 3. `0E 00 <addr:2>`: read start address, computed from the write position
    (pointer bits 16..31), the phase (bits 32..47), the channel count,
    trigger position, depth and a fixed lag of 230 / timebase scale.
@@ -152,6 +154,49 @@ a 1 kHz square over the whole record (residuals within 0.6 sample).
 The device holds a finished capture until the next start command, so every
 capture after the first needs `03` again; the Windows software sends it
 before each capture.
+
+## Sample clock
+
+The FPGA samples at 125 MHz divided by D, where command `0F 00` carries
+D - 1 and D = 2 divides by 2.5 (so 50 MSa/s, not 62.5). The SDK's
+timebases from 2 us/div on are such dividers (500 for 1 ms/div); faster
+timebases interleave the ADC cores instead (250, 500 MSa/s, 1 GSa/s).
+Any D can be used, independent of the timebase table, as long as the
+rest of the configuration treats it like a timebase of 2 us/div or
+slower and the window command `0x10` counts 8 x D (1 ns ticks per
+sample). Verified on hardware at 2 kSa/s, 37.004 kSa/s, 1 MSa/s,
+2.976 MSa/s (D = 42), 9.615, 50 and 125 MSa/s: the 1 kHz signal measured
+1000 Hz (to 0.1 Hz) and the trigger edge stayed on its sample within
+one sample.
+
+## Trigger position
+
+The trigger lands on its nominal sample (position x depth) within one
+sample up to 125 MSa/s. In the interleaved modes the edge comes earlier
+(measured on a 5 ns GPS PPS edge, 6 captures per row):
+
+| Mode | Edge relative to the nominal sample |
+|---|---|
+| 1 channel, 1 GSa/s | -3 .. -9 |
+| 1 channel, 500 MSa/s | -2 .. -4 |
+| 2 channels, 500 MSa/s | -3 .. -4 |
+| 2 channels, 250 MSa/s | 0 .. -4 |
+| 4 channels, 250 MSa/s | -1 .. -2 |
+
+The trigger address in the pointer reply (bytes 0-1) does not locate the
+edge better: a fitted model (address offset plus a fixed delay of about
+175 ns) left an rms error of 2.05 samples against 2.31 for the nominal
+sample, and the phase byte did not improve it. The tool keeps the nominal
+sample as t = 0 and does not correct it.
+
+## Bandwidth limit
+
+Bit 7 of each channel byte of the front-end command (`08 00 c0 c1 c2 c3`,
+kept through the `& 0x86` second write) limits the bandwidth; the
+Android SDK leaves it clear, the Windows driver sets it from
+`bCHBWLimit`. On a GPS PPS edge at 1 GSa/s the 10-90 % rise time went
+from 5-6 ns to 11 ns and the overshoot from 0.8 V to 0.32 V, a limit
+around 30-35 MHz.
 
 ## Pulse-width trigger
 

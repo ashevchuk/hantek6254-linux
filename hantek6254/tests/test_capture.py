@@ -6,7 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import protocol  # noqa: E402
 from device import Hantek6254  # noqa: E402
-from replay import ReplayTransport, load_vector, transfers  # noqa: E402
+from replay import ReplayMismatch, ReplayTransport, load_vector, transfers  # noqa: E402
 from test_configure import settings_from_args, vector_names  # noqa: E402
 
 
@@ -31,7 +31,9 @@ class CaptureTest(unittest.TestCase):
                 status = device.read_status()
                 self.assertEqual(status, sdk["status"])
                 if sdk["received"] < 0:
-                    with self.assertRaises(OSError):
+                    # The SDK drops this capture because of its signed pointer sum;
+                    # this tool reads it, so it sends commands past the SDK's traffic.
+                    with self.assertRaisesRegex(ReplayMismatch, "beyond the recorded traffic"):
                         device.read_capture(s, status)
                     continue
                 capture = device.read_capture(s, status)

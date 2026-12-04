@@ -60,10 +60,14 @@ def build_settings(args) -> tuple:
         trigger_position=args.position,
         depth=args.depth,
         peak_detect=args.peak_detect,
+        bandwidth_limit=per_channel(args.bandwidth_limit, lambda v: v == "on", "bandwidth-limit"),
+        divider=protocol.divider_for_rate(args.sample_rate) if args.sample_rate else 0,
         pulse_width_ns=round(args.pulse_width * 1e9) if args.pulse_width else 0,
         pulse_condition=protocol.PULSE_CONDITIONS.index(args.pulse_condition),
         pulse_positive=args.pulse_polarity == "positive",
     )
+    if args.sample_rate and not 0 < args.sample_rate <= protocol.SAMPLE_CLOCK:
+        sys.exit("--sample-rate must be above 0 and at most 125e6")
     if not 0 <= s.pulse_width_ns <= protocol.PULSE_MAX_NS:
         sys.exit(f"--pulse-width must be up to {protocol.PULSE_MAX_NS / 1e9:.1f} s")
     try:
@@ -93,7 +97,7 @@ def write_header(f, title: str, device: Hantek6254, s: protocol.Settings, probe:
     f.write("# gain calibration: " + ("full EEPROM table (as vendor Windows software)" if device.full_gain_calibration
                                       else "Android SDK partial decode") + "\n")
     f.write(f"# sample rate: {rate:g} Sa/s per channel\n")
-    f.write(f"# timebase: {timebase}/div\n")
+    f.write(f"# timebase: {timebase}\n")
     for line in extra:
         f.write(f"# {line}\n")
     for ch in range(protocol.CHANNELS):
@@ -106,7 +110,8 @@ def write_csv(path: Path, device: Hantek6254, s: protocol.Settings, probe: list,
     trigger_index = s.depth * s.trigger_position // 100
     channels = sorted(capture.channels)
     with path.open("w") as f:
-        write_header(f, "capture", device, s, probe, capture.sample_rate, args.timebase, (
+        timebase = f"set by --sample-rate (divider {s.divider})" if s.divider else f"{args.timebase}/div"
+        write_header(f, "capture", device, s, probe, capture.sample_rate, timebase, (
             f"sweep: {args.sweep}, triggered: {'yes' if capture.triggered else 'NO'}, "
             f"peak detect: {'on, samples alternate maximum and minimum' if s.peak_detect else 'off'}",
             (f"trigger: CH{args.trigger_source} {args.pulse_polarity} pulse width {args.pulse_condition} "
@@ -123,7 +128,8 @@ def write_csv(path: Path, device: Hantek6254, s: protocol.Settings, probe: list,
 
 def cmd_roll(args) -> None:
     args.sweep, args.position, args.trigger_source, args.trigger_level, args.slope = "auto", 50, 1, 0.0, "rising"
-    args.depth, args.peak_detect = protocol.DEFAULT_DEPTH, False
+    args.depth, args.peak_detect, args.bandwidth_limit = protocol.DEFAULT_DEPTH, False, "off"
+    args.sample_rate = 0.0
     args.pulse_width, args.pulse_condition, args.pulse_polarity = 0.0, "gt", "positive"
     s, probe = build_settings(args)
     s.roll = True
@@ -137,7 +143,7 @@ def cmd_roll(args) -> None:
         device = Hantek6254(transport, full_gain_calibration=not args.sdk_gain_calibration)
         device.open()
         device.configure(s)
-        write_header(f, "roll recording", device, s, probe, rate, args.timebase)
+        write_header(f, "roll recording", device, s, probe, rate, f"{args.timebase}/div")
         f.write("time_s," + ",".join(f"ch{ch + 1}_v" for ch in channels) + "\n")
         state = protocol.RollState()
         written = 0
@@ -224,6 +230,11 @@ def main() -> None:
     cap.add_argument("--pulse-condition", default="gt", choices=protocol.PULSE_CONDITIONS,
                      help="eq (within 5%%), ne, gt or lt the width")
     cap.add_argument("--pulse-polarity", default="positive", choices=["positive", "negative"])
+    cap.add_argument("--sample-rate", type=float, default=0.0,
+                     help="samples per second per channel, up to 125e6, instead of --timebase; "
+                          "the nearest rate of 125 MHz / divider is used")
+    cap.add_argument("--bandwidth-limit", default="off",
+                     help="on or off, one or per channel: the front end's bandwidth limit")
     cap.add_argument("--peak-detect", action="store_true",
                      help="let the FPGA keep the extremes between samples (vendor Windows option)")
     cap.add_argument("--count", type=int, default=1, help="number of captures in normal/auto sweep")

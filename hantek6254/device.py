@@ -141,7 +141,7 @@ class Hantek6254:
         return self.info
 
     def _adc_setup(self, s: Settings) -> None:
-        for i, payload in enumerate(protocol.cmd_adc_setup(s, s.timebase)):
+        for i, payload in enumerate(protocol.cmd_adc_setup(s, protocol.effective_timebase(s))):
             if i:
                 self._pause(ADC_SETUP_PAUSE_MS)
             self._command(payload)
@@ -149,12 +149,12 @@ class Hantek6254:
     def configure(self, s: Settings) -> int:
         """Apply settings and arm a capture (q.d); returns the sampling mode."""
         protocol.check_depth(s)
-        mode = protocol.sampling_mode(s.mask, s.timebase)
+        mode = protocol.sampling_mode(s.mask, protocol.effective_timebase(s))
         self._command(protocol.cmd_mode(self.fpga))
         self._command(protocol.cmd_adc_trim(self.pcb, mode))
         self._command(protocol.cmd_window(s, self.fpga, mode))
         self._adc_setup(s)
-        self._command(protocol.cmd_divider(s.timebase))
+        self._command(protocol.cmd_divider(s))
         self._command(protocol.cmd_window(s, self.fpga, mode))
         first, second = protocol.cmd_frontend(s)
         self._command(first)
@@ -176,17 +176,12 @@ class Hantek6254:
         self._command(protocol.cmd_start(s.auto_sweep, s.roll))
         return mode
 
-    def _read_pointer(self, allow_overflow: bool = False) -> int:
+    def _read_pointer(self) -> int:
         self._command(protocol.cmd_pointer())
         reply = self._reply()
         if len(reply) < 5:
             raise OSError(f"pointer reply too short: {reply.hex()}")
-        pointer = protocol.parse_pointer(reply)
-        # The SDK abandons a normal capture on the overflowed value; its roll read
-        # only takes bits 16..31, which the overflow leaves intact.
-        if pointer < 0 and not allow_overflow:
-            raise OSError(f"capture pointer overflows the SDK arithmetic: {reply[:5].hex()}")
-        return pointer
+        return protocol.parse_pointer(reply)
 
     def _read_block(self, n: int, samples: int) -> list:
         length = n * samples
@@ -216,7 +211,7 @@ class Hantek6254:
 
     def roll_read(self, s: Settings, state: "protocol.RollState") -> dict:
         """Fetch the samples written since the previous roll read (empty dict if none)."""
-        plan = protocol.roll_step(state, self._read_pointer(allow_overflow=True), s.mask)
+        plan = protocol.roll_step(state, self._read_pointer(), s.mask)
         if plan is None:
             return {}
         address, count, n = plan
@@ -242,8 +237,7 @@ class Hantek6254:
         order, n = protocol.read_layout(s.mask)
         self._command(protocol.cmd_read_address(protocol.start_address(s, pointer, self.fpga)))
         channels = self._by_channel(s, order, self._read_block(n, s.depth), s.depth)
-        mode = protocol.sampling_mode(s.mask, s.timebase)
-        return Capture(bool(status & protocol.STATUS_TRIGGERED), protocol.sample_rate(s.timebase, mode), channels)
+        return Capture(bool(status & protocol.STATUS_TRIGGERED), protocol.capture_rate(s), channels)
 
     def read_info(self) -> DeviceInfo:
         self.check_connection()

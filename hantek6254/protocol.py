@@ -70,6 +70,8 @@ class Settings:
     pulse_width_ns: int = 0  # 0 selects the edge trigger
     pulse_condition: int = 0  # PULSE_CONDITIONS index
     pulse_positive: bool = True
+    bandwidth_limit: list = field(default_factory=lambda: [False] * CHANNELS)
+    divider: int = 0  # sample clock divider D; 0 takes it from the timebase
 
     @property
     def mask(self) -> int:
@@ -88,6 +90,41 @@ def sampling_mode(mask: int, timebase: int) -> int:
             return 1
         return 2 if timebase == TIMEBASE_500NS else 4
     return 0
+
+
+SAMPLE_CLOCK = 125e6
+TICKS_PER_CLOCK = 8  # the window command counts 1 ns ticks
+DIVIDED_TIMEBASE = 9  # 2 us/div: the fastest timebase that only divides the clock
+MAX_DIVIDER = 0xFFFFFFFF
+
+
+def effective_divider(divider: int) -> float:
+    """The FPGA divides by 2.5 for register value 1 (D = 2), else by D."""
+    return 2.5 if divider == 2 else float(divider)
+
+
+def divider_for_rate(rate: float) -> int:
+    """Divider D whose rate is closest to the requested one (at most 125 MSa/s)."""
+    approx = max(1, min(MAX_DIVIDER, round(SAMPLE_CLOCK / rate)))
+    candidates = {1, 2, 3, approx - 1, approx, approx + 1} - {0}
+    return min(candidates, key=lambda d: abs(SAMPLE_CLOCK / effective_divider(d) - rate))
+
+
+def effective_timebase(s) -> int:
+    """Timebase index the mode and routing tables use; a divider acts as 2 us/div or slower."""
+    return DIVIDED_TIMEBASE if s.divider else s.timebase
+
+
+def capture_rate(s) -> float:
+    if s.divider:
+        return SAMPLE_CLOCK / effective_divider(s.divider)
+    return sample_rate(s.timebase, sampling_mode(s.mask, s.timebase))
+
+
+def capture_scale(s, mode: int) -> float:
+    if s.divider:
+        return TICKS_PER_CLOCK * effective_divider(s.divider)
+    return _timebase_scale(s.timebase, mode)
 
 
 def sample_rate(timebase: int, mode: int) -> float:
@@ -195,7 +232,7 @@ def _fpga_delay(fpga_version: int) -> int:
 
 
 def cmd_window(s: Settings, fpga_version: int, mode: int) -> bytes:
-    scale = _timebase_scale(s.timebase, mode)
+    scale = capture_scale(s, mode)
     depth = min(s.depth, 65536)
     pre = java_int(f32(f32(float(s.trigger_position * depth)) / f32(100.0)))
     post = depth - pre + 8
@@ -264,8 +301,9 @@ _DIVIDERS = {10: 2, 11: 5, 12: 10, 13: 25, 14: 50, 15: 100, 16: 250, 17: 500, 18
              32: 50000000, 33: 100000000, 34: 250000000, 35: 500000000, 36: 500000000}
 
 
-def cmd_divider(timebase: int) -> bytes:
-    return bytes([0x0F, 0]) + le(_DIVIDERS.get(timebase, 1) - 1, 4)
+def cmd_divider(s) -> bytes:
+    divider = s.divider or _DIVIDERS.get(s.timebase, 1)
+    return bytes([0x0F, 0]) + le(divider - 1, 4)
 
 
 def cmd_frontend(s: Settings) -> list:
@@ -275,7 +313,9 @@ def cmd_frontend(s: Settings) -> list:
         dc = 1 if s.coupling[ch] == 0 else 0
         high_range = 1 if s.vdiv[ch] > 8 else 0
         mid_range = 1 if s.vdiv[ch] > 5 else 0
-        values.append(high_range << 6 | (1 - high_range) << 5 | mid_range << 4
+        # Bit 7 limits the bandwidth (libhantek6xx4, Windows bCHBWLimit); the SDK leaves it 0.
+        bw = 1 if s.bandwidth_limit[ch] else 0
+        values.append(bw << 7 | high_range << 6 | (1 - high_range) << 5 | mid_range << 4
                       | (1 - mid_range) << 3 | dc << 2 | 1 << 1)
     first = bytes([0x08, 0, *values, 1, 0])
     second = bytes([0x08, 0, *(v & 0x86 for v in values), 1, 1])
@@ -286,7 +326,7 @@ PEAK_DETECT_BIT = 0x40
 
 
 def cmd_channel_select(s: Settings, mode: int) -> bytes:
-    mask, tb, src = s.mask, s.timebase, s.trigger_source
+    mask, tb, src = s.mask, effective_timebase(s), s.trigger_source
     count = bin(mask).count("1")
     if count == 1:
         i7 = 0 if tb <= 6 else 1 if tb == 7 else 2 if tb == 8 else 3
@@ -364,7 +404,7 @@ def _vdiv_class(vdiv: int) -> int:
 def cmd_gain_calibration(gains: list, s: Settings) -> bytes:
     """Per-ADC-core gain correction from EEPROM 0x1B00 (v.a(int, int, short[], int[], int[]))."""
     mask = s.mask
-    mode = sampling_mode(mask, s.timebase)
+    mode = sampling_mode(mask, effective_timebase(s))
     if mode == 0:
         return b""
     cal = [0] * 4
@@ -455,15 +495,13 @@ def cmd_pointer() -> bytes:
 
 
 def parse_pointer(reply: bytes) -> int:
-    """Capture pointer as the SDK computes it, including its 32-bit int overflow (v.h)."""
-    low = reply[0] + reply[1] * 256 + reply[2] * 65536 + reply[3] * 16777216
-    low = ((low + 2 ** 31) % 2 ** 32) - 2 ** 31
-    return low + reply[4] * 4294967296
+    """Capture pointer: bytes 0-1 trigger address, 2-3 write address, 4 phase.
 
-
-def _timebase_lag(timebase: int, mode: int, fpga_version: int) -> int:
-    scale = _timebase_scale(timebase, mode)
-    return java_int(_fpga_delay(fpga_version) / scale) if scale > 0 else 0
+    The SDK (v.h) sums the low four bytes in a signed 32-bit int and drops
+    the capture when the write address is 0x8000 or above; that happens on
+    hardware, so the value is read unsigned here.
+    """
+    return int.from_bytes(reply[:5], "little")
 
 
 def max_depth(mask: int) -> int:
@@ -493,8 +531,9 @@ def read_layout(mask: int) -> tuple:
 
 def start_address(s: Settings, pointer: int, fpga_version: int) -> int:
     """Buffer address of the first sample to read (v.a(short[]..., g), from bytecode)."""
-    mode = sampling_mode(s.mask, s.timebase)
-    lag = _timebase_lag(s.timebase, mode, fpga_version)
+    mode = sampling_mode(s.mask, effective_timebase(s))
+    scale = capture_scale(s, mode)
+    lag = java_int(_fpga_delay(fpga_version) / scale) if scale > 0 else 0
     fraction = 1.0 * s.trigger_position / 100.0
     write_pos = (pointer >> 16) & 0xFFFF
     phase = (pointer >> 32) & 0xFFFF

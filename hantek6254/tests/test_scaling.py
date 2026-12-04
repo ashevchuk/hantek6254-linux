@@ -102,5 +102,36 @@ class PulseTriggerTest(unittest.TestCase):
         self.assertEqual(protocol.cmd_trigger_mode(protocol.TRIGGER_PULSE, 1), bytes([0x11, 0, 1, 1, 1, 0]))
 
 
+class BandwidthLimitTest(unittest.TestCase):
+    def test_bit_7_of_the_front_end_bytes(self):
+        s = protocol.Settings()
+        plain = protocol.cmd_frontend(s)
+        s.bandwidth_limit = [False, True, False, False]
+        limited = protocol.cmd_frontend(s)
+        for i in range(2):
+            self.assertEqual(limited[i][3], plain[i][3] | 0x80)
+            self.assertEqual(limited[i][:3] + limited[i][4:], plain[i][:3] + plain[i][4:])
+
+
+class SampleRateTest(unittest.TestCase):
+    def test_register_value_1_divides_by_2_5(self):
+        self.assertEqual(protocol.effective_divider(2), 2.5)
+        self.assertEqual(protocol.effective_divider(500), 500.0)
+
+    def test_nearest_rate(self):
+        self.assertEqual(protocol.divider_for_rate(1e6), 125)
+        self.assertEqual(protocol.divider_for_rate(50e6), 2)
+        self.assertEqual(protocol.divider_for_rate(10e6), 13)
+        self.assertEqual(protocol.divider_for_rate(125e6), 1)
+
+    def test_divider_matches_the_timebase_table(self):
+        # 1 ms/div is divider 500 in the SDK table: same commands either way.
+        by_timebase = protocol.Settings(timebase=17)
+        by_divider = protocol.Settings(timebase=17, divider=500)
+        self.assertEqual(protocol.cmd_divider(by_timebase), protocol.cmd_divider(by_divider))
+        self.assertEqual(protocol.cmd_window(by_timebase, 0xD001, 4), protocol.cmd_window(by_divider, 0xD001, 4))
+        self.assertEqual(protocol.capture_rate(by_timebase), protocol.capture_rate(by_divider))
+
+
 if __name__ == "__main__":
     unittest.main()
