@@ -1,7 +1,7 @@
 From bca96e99be258221358a09318c3b3cd628ff80d9 Mon Sep 17 00:00:00 2001
 From: Andrew Shevchuk <dev.ashevchuk@gmail.com>
 Date: Fri, 4 Dec 2026 23:28:18 +0200
-Subject: [PATCH 6/7] hantek-6xx4: Add bandwidth limit and sample rate; keep
+Subject: [PATCH 6/8] hantek-6xx4: Add bandwidth limit and sample rate; keep
  all captures.
 
 SR_CONF_FILTER switches each channel's front-end bandwidth limit (bit 7 of

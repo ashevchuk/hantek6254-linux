@@ -1,7 +1,7 @@
 From 7af7f997ae064dddcae898dcf754eec8b71fc149 Mon Sep 17 00:00:00 2001
 From: Andrew Shevchuk <dev.ashevchuk@gmail.com>
 Date: Fri, 4 Dec 2026 22:58:46 +0200
-Subject: [PATCH 2/7] hantek-6xx4: Add initial driver for the Hantek 6254BD.
+Subject: [PATCH 2/8] hantek-6xx4: Add initial driver for the Hantek 6254BD.
 
 Support for the Hantek 6xx4 series USB oscilloscopes, tested on the
 6254BD (04b5:6cde). The FX2 loads its firmware from the on-board EEPROM

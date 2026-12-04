@@ -1,0 +1,31 @@
+From 6dfe177eeded2bda6fe3f3ef3185cadc94d7c91d Mon Sep 17 00:00:00 2001
+From: Andrew Shevchuk <dev.ashevchuk@gmail.com>
+Date: Sat, 5 Dec 2026 00:06:59 +0200
+Subject: [PATCH 8/8] hantek-6xx4: Report enough digits to resolve one ADC
+ step.
+
+A fixed three decimals rounded the samples to 1 mV, coarser than the ADC
+step on the low ranges (0.625 mV at 2 mV/div with a x10 probe). The digits
+now follow the step: one decimal more than it needs.
+---
+ src/hardware/hantek-6xx4/protocol.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/hardware/hantek-6xx4/protocol.c b/src/hardware/hantek-6xx4/protocol.c
+index f634b523..03a05f75 100644
+--- a/src/hardware/hantek-6xx4/protocol.c
++++ b/src/hardware/hantek-6xx4/protocol.c
+@@ -1091,7 +1091,9 @@ static void send_samples(const struct sr_dev_inst *sdi, int n, uint32_t count)
+ 			volts[i] = (code - devc->settings.level[idx]) * scale;
+ 		}
+ 
+-		sr_analog_init(&analog, &encoding, &meaning, &spec, 3);
++		/* One decimal more than the ADC step needs, so rounding stays below a step. */
++		sr_analog_init(&analog, &encoding, &meaning, &spec,
++			1 - (int)floorf(log10f(scale)));
+ 		analog.meaning->mq = SR_MQ_VOLTAGE;
+ 		analog.meaning->unit = SR_UNIT_VOLT;
+ 		analog.meaning->channels = g_slist_append(NULL, ch);
+-- 
+2.56.1
+
