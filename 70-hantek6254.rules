@@ -1,0 +1,2 @@
+# Hantek 6254BD USB oscilloscope: access for the user of the active local session
+SUBSYSTEM=="usb", ATTR{idVendor}=="04b5", ATTR{idProduct}=="6cde", TAG+="uaccess"

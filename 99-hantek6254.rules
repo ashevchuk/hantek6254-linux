@@ -1,2 +1,0 @@
-# Hantek 6254BD USB oscilloscope: access for members of plugdev
-SUBSYSTEM=="usb", ATTR{idVendor}=="04b5", ATTR{idProduct}=="6cde", MODE="0660", GROUP="plugdev"

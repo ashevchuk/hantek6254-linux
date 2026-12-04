@@ -29,11 +29,12 @@ below.
 - Write access to the device node `/dev/bus/usb/BBB/DDD`. Either run with
   `sudo` or install the udev rule:
   ```
-  sudo cp 99-hantek6254.rules /etc/udev/rules.d/
+  sudo cp 70-hantek6254.rules /etc/udev/rules.d/
   sudo udevadm control --reload && sudo udevadm trigger
   ```
-  The rule grants access to members of the `plugdev` group; edit it if your
-  distribution uses another group.
+  The rule tags the scope `uaccess`, so systemd gives the user of the
+  active local session access; its number must stay below 73, where that
+  tag is turned into permissions.
 
 ## Usage
 
