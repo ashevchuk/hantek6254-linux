@@ -170,6 +170,13 @@ pulse of a GPS receiver (100 ms high, 900 ms low): 0 equal (within the
 for the 100 ms pulse and between 880 and 920 ms for the 900 ms one). The
 trigger point is the end of the qualifying pulse.
 
+## Force trigger
+
+There is none over USB. `dsoHTForceTrigger` in `HTHardDll.dll` only returns
+1 without sending anything; Scope.exe calls it for USB devices and
+`dsoLANForceTrigger` for the network models. Auto sweep (flag bit 0 of the
+start command) is the hardware way to get a capture without a trigger.
+
 ## Peak detect
 
 Bit 6 of byte 2 of command `0x12` enables peak detect. The Windows driver
