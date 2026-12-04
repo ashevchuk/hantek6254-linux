@@ -1,0 +1,150 @@
+# Hantek 6254BD USB protocol
+
+As implemented in `hantek6254/` and verified on one unit (FPGA 0xD001,
+PCB V1.06). Sources: Hantek's Android SDK `ht6000api.aar` (class
+`com.hantek.ht6000api.v` holds the protocol), its recorded traffic, a USB
+capture of Hantek's Windows software, and hardware tests. The code is the
+normative reference; this document explains it.
+
+## Hardware and endpoints
+
+Cypress FX2 (firmware loaded from the 24LC64 EEPROM), Spartan-6 FPGA
+(bitstream in SPI flash, loaded without host involvement), HMCAD1511
+8-bit ADC with four cores. High speed USB, interface 0, bulk `0x02` OUT and
+`0x86` IN; control requests are vendor requests to the device.
+
+## Control requests
+
+| Request | Dir | Use |
+|---|---|---|
+| `0xB3` | OUT | "command begin": 10 bytes `0F 03 03 03 00 ...`; precedes every bulk command and the calibration reads |
+| `0xB2` | IN | speed: first byte non-zero means high speed (bulk packets of 512 bytes, else 64); the device returns 1 byte although 10 are requested |
+| `0xA2` | IN | EEPROM read at address `wValue` |
+| `0xA2` | OUT | EEPROM write at `wValue`; the SDK uses it only to save self-calibration to `0x1600`. The capture tool never sends it |
+| `0xE3` | IN | 4-byte BCD date at `0x15F0` |
+| `0xEA` | OUT | "check connection", 10 bytes; the device stalls it (EPIPE) for the SDK and for the Windows software; both ignore the result |
+| `0xED` | IN | sent by the Windows software with `wValue 0x1716`; also stalled |
+
+A bulk command is: `0xB3` OUT, `0xB2` IN, then the payload on `0x02`. A
+reply is: `0xB2` IN (to learn the packet size), then one bulk IN of that
+size. Payloads start with a command code byte and a zero byte.
+
+## Start-up (SDK `q.open`)
+
+1. `0xEA` OUT (stalls; ignored).
+2. Command `0C 00` three times, then one reply: FPGA version, LE16.
+3. `0xA2` IN `0x1580`, 71 bytes: info block. Bytes 14..19 hold the PCB
+   version (`V1.06`); its digits read right to left (106) select ADC trim
+   values. Bytes 34..41 hold the serial.
+4. `0xE3` IN `0x15F0`, 4 bytes.
+5. ADC start-up writes (command `0x08`), with the SDK's pauses before
+   each: `08 00 00 77 47 12 04 00`, 2 ms, `.. 03 00 33 04 00`, 2 ms,
+   `.. 65 00 30 02 00`, 2 ms, `.. 28 F1 0F 02 00`, 15 ms,
+   `.. 12 38 01 02 00`.
+6. `0xB3`/`0xB2`, then `0xA2` IN `0x1600`, 1154 bytes: offset table.
+7. `0xB3`/`0xB2`, then `0xA2` IN `0x1B00`, 578 bytes: gain table.
+
+## Calibration tables
+
+Offset table, 577 x uint16 LE, valid if the last value is `0xFBCF` (else
+the SDK substitutes defaults). Index `ch*144 + row*12 + column + k`, row =
+V/div index, column 0/2/4 for ADC mode 1/2/4, k = 0 (low) and 1 (high
+DAC value). Only rows 5, 8 and 11 (100 mV, 1 V, 10 V) are calibrated; the
+other ranges are interpolated from them (see `cmd_channel_offset`).
+
+Gain table, 289 x uint16 LE, valid if the last value is `0xFACF`. Index
+`ch*72 + class*6 + k`, class 5/7/9 for the three attenuator ranges, k =
+0/1/2 for ADC mode 1/2/4. 1024 means unity; values more than 180 away from
+1024 are reset to 1024.
+
+The Android SDK decodes the gain table as `lo & (0xFF + (hi << 8))` with
+`lo` a signed Java byte. Values whose low byte is below `0x80` lose their
+high byte and are then reset to 1024; on the tested unit 36 of 40
+non-unity values are lost. The Windows software sends the full table.
+`protocol.decode_gains` is the plain decode (default);
+`decode_gains_like_sdk` reproduces the SDK.
+
+## Settings and ADC modes
+
+Indices follow the SDK enums: timebase 0..35 = 2 ns .. 1000 s per
+division (1-2-5 steps), V/div 0..11 = 2 mV .. 10 V, coupling DC/AC/GND.
+From 500 ms/div the SDK switches to roll mode, which is not implemented.
+
+ADC mode = number of ADC cores interleaved per channel group:
+
+| Enabled channels | Mode |
+|---|---|
+| 1 | 1 up to 200 ns/div, 2 at 500 ns/div, 4 above |
+| 2 | 2 up to 500 ns/div, 4 above |
+| 3 or 4 | 4 |
+
+Sample rate per channel: at timebase index <= 7 (500 ns/div) it is the ADC
+maximum for the mode (1 GSa/s, 500 MSa/s, 250 MSa/s); above, 250
+samples per division (`2.5e11 / time per division in ns`). Three enabled channels are read as
+four.
+
+## Configure (SDK `q.d`)
+
+Order, all bulk commands; mode as above:
+
+1. `0B 00 00 E1 F5 05 03 00`: run flags (6-byte form without flags for
+   FPGA versions below `0xB002`).
+2. `08 00 00 tt 00 55 04 00`: ADC trim for the mode (PCB-dependent).
+3. `10 00 <start:6> <length:6>`: acquisition window from depth (4096),
+   trigger position and timebase.
+4. Five `0x08` HMCAD1511 writes (registers `0x3A`, `0x3B`, `0x0F`, `0x31`,
+   then `0x2A` or `0x2B`): channel routing, clock and per-channel gain,
+   3 ms apart.
+5. `0F 00 <divider-1:4>`: sample clock divider (1 up to 2 us/div, then
+   2, 5, 10, 25 ... 500000000).
+6. Command 3 again.
+7. Front end: `08 00 c0 c1 c2 c3 01 00`, 4 ms, then each byte `& 0x86`
+   with `.. 01 01`, then 50 ms. Per channel: bit 1 always, bit 2 DC
+   coupling, bits 3/4 range above 100 mV/div, bits 5/6 range above
+   1 V/div.
+8. The five `0x08` ADC writes again.
+9. `12 00 ...`: channel mask, mode and trigger source slot.
+10. Per channel, code `00`/`01`/`02`/`04` for channels 1-4: offset DAC
+    value interpolated from the offset table for the zero level.
+11. `1E 00 ...`: gain calibration from the gain table.
+12. `07 00 ...`: trigger level as ADC thresholds (level +/- 4).
+13. `11 00 00 <slope> 01 00`: edge trigger, slope 0 rising, 1 falling.
+14. `03 00 <flags> 00`: start; bit 0 auto sweep.
+
+Several steps use Java `float` arithmetic; `protocol.py` reproduces it
+(`f32`, `java_short`) because the device receives the rounded values.
+
+## Capture
+
+1. `06 00`, reply LE16 status: bit 1 ready, bit 0 triggered. Poll until
+   ready (the SDK polls every 3 ms).
+2. `0D 00`, reply 5 bytes: capture pointer. The SDK sums the low 4 bytes
+   in a 32-bit int, so a pointer with bit 31 set becomes negative and the
+   capture is abandoned.
+3. `0E 00 <addr:2>`: read start address, computed from the write position
+   (pointer bits 16..31), the phase (bits 32..47), the channel count,
+   trigger position, depth and a fixed lag of 230 / timebase scale.
+   jadx decompiles this method wrongly; `protocol.start_address` follows
+   the bytecode.
+4. `05 00 <length/2:2>`, then `length / 512` bulk IN packets; length =
+   4096 x channels read.
+5. Bytes are interleaved by channel; each raw byte maps to a screen code
+   as `clamp(round(256 * (raw - 28) / 200), 0, 255)`.
+6. Volts = `(code - zero) * V/div * probe / 31`. The SDK divides by 31,
+   not 32 (8 divisions of 32 codes would be 256).
+
+The device holds a finished capture until the next start command, so every
+capture after the first needs `03` again; the Windows software sends it
+before each capture.
+
+## Behaviour seen on hardware
+
+- After relays or offset DACs change, the input drifts for a few ms; the
+  first capture after configure records that drift. The tool waits 200 ms
+  and restarts the capture.
+- The front LED blinks green while the host captures continuously and red
+  when idle; no command sets it.
+- The Windows software sends `30 00 01 00` once before the first start; its
+  effect is unknown (not the LED). The tool does not send it.
+- Crosstalk to the neighbouring channel is about 2 codes in the 2-channel
+  500 MSa/s mode and at most 1 code otherwise.
