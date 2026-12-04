@@ -1,0 +1,130 @@
+From 79bce295f2bb988cbd7601674a18ae270e4c0b80 Mon Sep 17 00:00:00 2001
+From: Andrew Shevchuk <dev.ashevchuk@gmail.com>
+Date: Fri, 4 Dec 2026 22:59:56 +0200
+Subject: [PATCH 3/6] hantek-6xx4: Support record lengths up to the buffer
+ limit.
+
+SR_CONF_BUFFERSIZE selects 4096 to 65024 samples per channel. The 64 KiB
+ring buffer is shared by the channels read, and a record that fills all of
+it starts with stale data, so one 512-sample packet per channel stays free:
+the limits are 65024, 32256 and 15872 samples for 1, 2 and 3-4 channels.
+---
+ src/hardware/hantek-6xx4/api.c      | 19 +++++++++++++++++++
+ src/hardware/hantek-6xx4/protocol.c | 15 +++++++++++++++
+ src/hardware/hantek-6xx4/protocol.h |  2 ++
+ 3 files changed, 36 insertions(+)
+
+diff --git a/src/hardware/hantek-6xx4/api.c b/src/hardware/hantek-6xx4/api.c
+index 949df9de..f3852667 100644
+--- a/src/hardware/hantek-6xx4/api.c
++++ b/src/hardware/hantek-6xx4/api.c
+@@ -54,6 +54,7 @@ static const uint32_t devopts[] = {
+ 	SR_CONF_TRIGGER_LEVEL | SR_CONF_GET | SR_CONF_SET,
+ 	SR_CONF_HORIZ_TRIGGERPOS | SR_CONF_GET | SR_CONF_SET,
+ 	SR_CONF_CONTINUOUS | SR_CONF_GET | SR_CONF_SET,
++	SR_CONF_BUFFERSIZE | SR_CONF_GET | SR_CONF_SET | SR_CONF_LIST,
+ 	/* Set for all channels at once; per channel through the channel groups. */
+ 	SR_CONF_VDIV | SR_CONF_SET,
+ 	SR_CONF_COUPLING | SR_CONF_SET,
+@@ -70,6 +71,8 @@ static const char *channel_names[] = { "CH1", "CH2", "CH3", "CH4" };
+ static const char *coupling_options[] = { "DC", "AC", "GND" };
+ static const char *trigger_slopes[] = { "r", "f" };
+ static const uint64_t probe_factors[] = { 1, 10, 20, 50, 100, 500, 1000 };
++/* Samples per channel; the longest three are the limits for 3-4, 2 and 1 channels. */
++static const uint64_t buffersizes[] = { 4096, 8192, 15872, 32256, 65024 };
+ 
+ static struct sr_dev_inst *dev_new(void)
+ {
+@@ -274,6 +277,9 @@ static int config_get(uint32_t key, GVariant **data,
+ 	case SR_CONF_CONTINUOUS:
+ 		*data = g_variant_new_boolean(s->auto_sweep);
+ 		break;
++	case SR_CONF_BUFFERSIZE:
++		*data = g_variant_new_uint64(s->depth);
++		break;
+ 	default:
+ 		return SR_ERR_NA;
+ 	}
+@@ -356,6 +362,11 @@ static int config_set(uint32_t key, GVariant *data,
+ 	case SR_CONF_CONTINUOUS:
+ 		s->auto_sweep = g_variant_get_boolean(data);
+ 		break;
++	case SR_CONF_BUFFERSIZE:
++		if ((idx = std_u64_idx(data, ARRAY_AND_SIZE(buffersizes))) < 0)
++			return SR_ERR_ARG;
++		s->depth = buffersizes[idx];
++		break;
+ 	default:
+ 		return SR_ERR_NA;
+ 	}
+@@ -380,6 +391,9 @@ static int config_list(uint32_t key, GVariant **data,
+ 		case SR_CONF_TRIGGER_SLOPE:
+ 			*data = g_variant_new_strv(ARRAY_AND_SIZE(trigger_slopes));
+ 			break;
++		case SR_CONF_BUFFERSIZE:
++			*data = std_gvar_array_u64(ARRAY_AND_SIZE(buffersizes));
++			break;
+ 		default:
+ 			return SR_ERR_NA;
+ 		}
+@@ -428,6 +442,11 @@ static int dev_acquisition_start(const struct sr_dev_inst *sdi)
+ 		sr_err("No channel enabled.");
+ 		return SR_ERR;
+ 	}
++	if (s->depth > h6xx4_max_depth(s->mask)) {
++		sr_err("Buffer size %u exceeds %u samples for the enabled channels.",
++			s->depth, h6xx4_max_depth(s->mask));
++		return SR_ERR_ARG;
++	}
+ 
+ 	src = s->trigger_source;
+ 	code = s->level[src] + devc->trigger_volts
+diff --git a/src/hardware/hantek-6xx4/protocol.c b/src/hardware/hantek-6xx4/protocol.c
+index 725b3329..f24bbfef 100644
+--- a/src/hardware/hantek-6xx4/protocol.c
++++ b/src/hardware/hantek-6xx4/protocol.c
+@@ -611,6 +611,21 @@ SR_PRIV int h6xx4_channels_read(uint8_t mask)
+ 	return count == 3 ? 4 : count;
+ }
+ 
++/*
++ * Longest seamless record per channel. The 64 KiB ring buffer is shared by
++ * the channels read; a record filling all of it starts with stale data
++ * (seen on hardware with 2 and 4 channels), one packet per channel less
++ * does not.
++ */
++SR_PRIV uint32_t h6xx4_max_depth(uint8_t mask)
++{
++	int n;
++
++	n = h6xx4_channels_read(mask);
++
++	return n ? ADDRESS_WRAP / n - H6XX4_DEPTH_STEP : 0;
++}
++
+ SR_PRIV int64_t h6xx4_parse_pointer(const uint8_t *reply)
+ {
+ 	int32_t low;
+diff --git a/src/hardware/hantek-6xx4/protocol.h b/src/hardware/hantek-6xx4/protocol.h
+index 0c1da5ba..00f8bac9 100644
+--- a/src/hardware/hantek-6xx4/protocol.h
++++ b/src/hardware/hantek-6xx4/protocol.h
+@@ -35,6 +35,7 @@
+ #define H6XX4_CAL_GAIN_LEN	289
+ #define H6XX4_MAX_CMD_LEN	26
+ #define H6XX4_MAX_CMDS		32
++#define H6XX4_DEPTH_STEP	512	/* record lengths are whole USB packets */
+ 
+ enum h6xx4_coupling {
+ 	H6XX4_DC,
+@@ -97,6 +98,7 @@ SR_PRIV uint32_t h6xx4_start_address(const struct h6xx4_settings *s,
+ 		int64_t pointer, uint16_t fpga_version);
+ SR_PRIV int64_t h6xx4_parse_pointer(const uint8_t *reply);
+ SR_PRIV int h6xx4_channels_read(uint8_t mask);
++SR_PRIV uint32_t h6xx4_max_depth(uint8_t mask);
+ SR_PRIV uint8_t h6xx4_code_from_raw(uint8_t raw);
+ SR_PRIV float h6xx4_volts_per_code(unsigned int vdiv, float probe);
+ 
+-- 
+2.56.1
+

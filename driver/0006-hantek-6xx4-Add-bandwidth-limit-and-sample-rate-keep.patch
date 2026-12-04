@@ -1,0 +1,334 @@
+From bca96e99be258221358a09318c3b3cd628ff80d9 Mon Sep 17 00:00:00 2001
+From: Andrew Shevchuk <dev.ashevchuk@gmail.com>
+Date: Fri, 4 Dec 2026 23:28:18 +0200
+Subject: [PATCH 6/6] hantek-6xx4: Add bandwidth limit and sample rate; keep
+ all captures.
+
+SR_CONF_FILTER switches each channel's front-end bandwidth limit (bit 7 of
+the channel byte, as Hantek's Windows driver sets it). SR_CONF_SAMPLERATE
+sets any rate up to 125 MSa/s as a divider of the 125 MHz sample clock,
+independent of the timebase list.
+
+The vendor SDK sums the capture pointer in a signed 32-bit int and drops
+every capture whose write address is 0x8000 or above, about a third of
+them on hardware; the pointer is now read unsigned.
+---
+ src/hardware/hantek-6xx4/api.c      | 29 +++++++--
+ src/hardware/hantek-6xx4/protocol.c | 94 ++++++++++++++++++++++-------
+ src/hardware/hantek-6xx4/protocol.h |  7 +++
+ 3 files changed, 103 insertions(+), 27 deletions(-)
+
+diff --git a/src/hardware/hantek-6xx4/api.c b/src/hardware/hantek-6xx4/api.c
+index d2bd8517..747ded78 100644
+--- a/src/hardware/hantek-6xx4/api.c
++++ b/src/hardware/hantek-6xx4/api.c
+@@ -49,7 +49,7 @@ static const uint32_t devopts[] = {
+ 	SR_CONF_LIMIT_SAMPLES | SR_CONF_GET | SR_CONF_SET,
+ 	SR_CONF_LIMIT_MSEC | SR_CONF_GET | SR_CONF_SET,
+ 	SR_CONF_TIMEBASE | SR_CONF_GET | SR_CONF_SET | SR_CONF_LIST,
+-	SR_CONF_SAMPLERATE | SR_CONF_GET,
++	SR_CONF_SAMPLERATE | SR_CONF_GET | SR_CONF_SET,
+ 	SR_CONF_NUM_HDIV | SR_CONF_GET,
+ 	SR_CONF_NUM_VDIV | SR_CONF_GET,
+ 	SR_CONF_TRIGGER_SOURCE | SR_CONF_GET | SR_CONF_SET | SR_CONF_LIST,
+@@ -63,12 +63,14 @@ static const uint32_t devopts[] = {
+ 	SR_CONF_VDIV | SR_CONF_SET,
+ 	SR_CONF_COUPLING | SR_CONF_SET,
+ 	SR_CONF_PROBE_FACTOR | SR_CONF_SET,
++	SR_CONF_FILTER | SR_CONF_SET,
+ };
+ 
+ static const uint32_t devopts_cg[] = {
+ 	SR_CONF_VDIV | SR_CONF_GET | SR_CONF_SET | SR_CONF_LIST,
+ 	SR_CONF_COUPLING | SR_CONF_GET | SR_CONF_SET | SR_CONF_LIST,
+ 	SR_CONF_PROBE_FACTOR | SR_CONF_GET | SR_CONF_SET | SR_CONF_LIST,
++	SR_CONF_FILTER | SR_CONF_GET | SR_CONF_SET,
+ };
+ 
+ static const char *channel_names[] = { "CH1", "CH2", "CH3", "CH4" };
+@@ -238,6 +240,9 @@ static int config_get(uint32_t key, GVariant **data,
+ 		case SR_CONF_PROBE_FACTOR:
+ 			*data = g_variant_new_uint64(devc->probe_factor[ch]);
+ 			break;
++		case SR_CONF_FILTER:
++			*data = g_variant_new_boolean(s->bandwidth_limit[ch]);
++			break;
+ 		default:
+ 			return SR_ERR_NA;
+ 		}
+@@ -263,8 +268,8 @@ static int config_get(uint32_t key, GVariant **data,
+ 			h6xx4_timebases[s->timebase][1]);
+ 		break;
+ 	case SR_CONF_SAMPLERATE:
+-		*data = g_variant_new_uint64((uint64_t)h6xx4_sample_rate(s->timebase,
+-			h6xx4_sampling_mode(s->mask ? s->mask : 1, s->timebase)));
++		*data = g_variant_new_uint64((uint64_t)(s->divider ? h6xx4_capture_rate(s)
++			: h6xx4_sample_rate(s->timebase, h6xx4_sampling_mode(s->mask ? s->mask : 1, s->timebase))));
+ 		break;
+ 	case SR_CONF_NUM_HDIV:
+ 		*data = g_variant_new_int32(NUM_HDIV);
+@@ -306,13 +311,15 @@ static int config_set(uint32_t key, GVariant *data,
+ 	struct dev_context *devc;
+ 	struct h6xx4_settings *s;
+ 	double pos;
++	uint64_t rate;
+ 	int ch, idx, first, last;
+ 
+ 	devc = sdi->priv;
+ 	s = &devc->settings;
+ 
+ 	/* Without a channel group, the per-channel keys apply to every channel. */
+-	if (cg || key == SR_CONF_VDIV || key == SR_CONF_COUPLING || key == SR_CONF_PROBE_FACTOR) {
++	if (cg || key == SR_CONF_VDIV || key == SR_CONF_COUPLING || key == SR_CONF_PROBE_FACTOR
++			|| key == SR_CONF_FILTER) {
+ 		first = 0;
+ 		last = H6XX4_CHANNELS - 1;
+ 		if (cg) {
+@@ -338,6 +345,10 @@ static int config_set(uint32_t key, GVariant *data,
+ 			for (ch = first; ch <= last; ch++)
+ 				devc->probe_factor[ch] = probe_factors[idx];
+ 			break;
++		case SR_CONF_FILTER:
++			for (ch = first; ch <= last; ch++)
++				s->bandwidth_limit[ch] = g_variant_get_boolean(data);
++			break;
+ 		default:
+ 			return SR_ERR_NA;
+ 		}
+@@ -358,6 +369,14 @@ static int config_set(uint32_t key, GVariant *data,
+ 		if ((idx = std_u64_tuple_idx(data, ARRAY_AND_SIZE(h6xx4_timebases))) < 0)
+ 			return SR_ERR_ARG;
+ 		s->timebase = idx;
++		s->divider = 0;
++		break;
++	case SR_CONF_SAMPLERATE:
++		/* Any rate up to 125 MSa/s as a clock divider; faster through the timebase. */
++		rate = g_variant_get_uint64(data);
++		if (rate == 0 || rate > H6XX4_SAMPLE_CLOCK)
++			return SR_ERR_ARG;
++		s->divider = h6xx4_divider_for_rate(rate);
+ 		break;
+ 	case SR_CONF_TRIGGER_SOURCE:
+ 		if ((idx = std_str_idx(data, ARRAY_AND_SIZE(channel_names))) < 0)
+@@ -465,7 +484,7 @@ static int dev_acquisition_start(const struct sr_dev_inst *sdi)
+ 		return SR_ERR;
+ 	}
+ 	/* From 500 ms/div the device streams; data is read as it arrives. */
+-	s->roll = s->timebase >= H6XX4_FIRST_ROLL_TIMEBASE;
++	s->roll = !s->divider && s->timebase >= H6XX4_FIRST_ROLL_TIMEBASE;
+ 	if (!s->roll && s->depth > h6xx4_max_depth(s->mask)) {
+ 		sr_err("Buffer size %u exceeds %u samples for the enabled channels.",
+ 			s->depth, h6xx4_max_depth(s->mask));
+diff --git a/src/hardware/hantek-6xx4/protocol.c b/src/hardware/hantek-6xx4/protocol.c
+index 1fa0736a..37d82056 100644
+--- a/src/hardware/hantek-6xx4/protocol.c
++++ b/src/hardware/hantek-6xx4/protocol.c
+@@ -238,6 +238,55 @@ static int adc_trim(double factor)
+ 	return (int)v;
+ }
+ 
++#define DIVIDED_TIMEBASE	9	/* 2 us/div: the fastest timebase that only divides the clock */
++#define TICKS_PER_CLOCK		8	/* the window command counts 1 ns ticks */
++
++/* The FPGA divides by 2.5 for register value 1 (D = 2), else by D. */
++static double effective_divider(uint32_t divider)
++{
++	return divider == 2 ? 2.5 : divider;
++}
++
++SR_PRIV unsigned int h6xx4_effective_timebase(const struct h6xx4_settings *s)
++{
++	return s->divider ? DIVIDED_TIMEBASE : s->timebase;
++}
++
++SR_PRIV uint32_t h6xx4_divider_for_rate(double rate)
++{
++	uint32_t approx, d, best;
++	double err, best_err;
++
++	approx = (uint32_t)CLAMP(lround(H6XX4_SAMPLE_CLOCK / rate), 1, G_MAXUINT32 - 1);
++	best = 1;
++	best_err = fabs(H6XX4_SAMPLE_CLOCK - rate);
++	for (d = MAX(approx, 2) - 1; d <= approx + 1; d++) {
++		err = fabs(H6XX4_SAMPLE_CLOCK / effective_divider(d) - rate);
++		if (err < best_err) {
++			best = d;
++			best_err = err;
++		}
++	}
++	/* D = 2 and 3 are not neighbours of a large approximation; check them too. */
++	for (d = 2; d <= 3; d++) {
++		err = fabs(H6XX4_SAMPLE_CLOCK / effective_divider(d) - rate);
++		if (err < best_err) {
++			best = d;
++			best_err = err;
++		}
++	}
++
++	return best;
++}
++
++SR_PRIV double h6xx4_capture_rate(const struct h6xx4_settings *s)
++{
++	if (s->divider)
++		return H6XX4_SAMPLE_CLOCK / effective_divider(s->divider);
++
++	return h6xx4_sample_rate(s->timebase, h6xx4_sampling_mode(s->mask, s->timebase));
++}
++
+ static double timebase_scale(unsigned int timebase, int mode)
+ {
+ 	static const double steps[] = { 2.0, 4.0, 8.0 };
+@@ -269,7 +318,8 @@ static void cmd_window(struct h6xx4_cmd *c, const struct h6xx4_settings *s,
+ 	float pre_f;
+ 	int64_t depth, pre, post, start, length;
+ 
+-	scale = timebase_scale(s->timebase, mode);
++	scale = s->divider ? TICKS_PER_CLOCK * effective_divider(s->divider)
++		: timebase_scale(s->timebase, mode);
+ 	depth = MIN(s->depth, 65536);
+ 	pre_f = (float)(s->trigger_position * depth);
+ 	pre_f = pre_f / 100.0f;
+@@ -295,7 +345,7 @@ static void add_adc_setup(struct h6xx4_cmd *cmds, int *n,
+ 		codes[i] = s->vdiv[i] < H6XX4_NUM_VDIVS ? gain_codes[s->vdiv[i]] : 0;
+ 	count = popcount4(s->mask);
+ 	j = j2 = 0;
+-	if (count >= 3 || s->timebase > TIMEBASE_500NS) {
++	if (count >= 3 || h6xx4_effective_timebase(s) > TIMEBASE_500NS) {
+ 		mode = 4;
+ 		j3 = 516;
+ 		j = 2064;
+@@ -305,7 +355,7 @@ static void add_adc_setup(struct h6xx4_cmd *cmds, int *n,
+ 	} else if (count == 1) {
+ 		ch = last_channel(s->mask);
+ 		j4 = (codes[ch] & 15) * 0x1111;
+-		if (s->timebase == TIMEBASE_500NS) {
++		if (h6xx4_effective_timebase(s) == TIMEBASE_500NS) {
+ 			mode = 2;
+ 			j3 = 258;
+ 			switch (s->mask) {
+@@ -367,7 +417,7 @@ static void cmd_channel_select(struct h6xx4_cmd *c, const struct h6xx4_settings
+ 	uint8_t mask, src, byte2;
+ 
+ 	mask = s->mask;
+-	tb = s->timebase;
++	tb = h6xx4_effective_timebase(s);
+ 	src = s->trigger_source;
+ 	count = popcount4(mask);
+ 	if (count == 1) {
+@@ -550,7 +600,7 @@ SR_PRIV int h6xx4_build_configure(const struct h6xx4_settings *s,
+ 	if (!s->mask)
+ 		return 0;
+ 	n = 0;
+-	mode = h6xx4_sampling_mode(s->mask, s->timebase);
++	mode = h6xx4_sampling_mode(s->mask, h6xx4_effective_timebase(s));
+ 
+ 	c = add_cmd(cmds, &n, 0);
+ 	if (fpga_version >= FPGA_NEW_PROTOCOL)
+@@ -570,8 +620,11 @@ SR_PRIV int h6xx4_build_configure(const struct h6xx4_settings *s,
+ 	cmd_window(add_cmd(cmds, &n, 0), s, fpga_version, mode);
+ 	add_adc_setup(cmds, &n, s);
+ 
+-	divider = s->timebase >= 10 && (size_t)(s->timebase - 10) < G_N_ELEMENTS(dividers)
+-		? dividers[s->timebase - 10] : 1;
++	if (s->divider)
++		divider = s->divider;
++	else
++		divider = s->timebase >= 10 && (size_t)(s->timebase - 10) < G_N_ELEMENTS(dividers)
++			? dividers[s->timebase - 10] : 1;
+ 	c = add_cmd(cmds, &n, 0);
+ 	c->data[0] = 0x0f;
+ 	put_le(&c->data[2], divider - 1, 4);
+@@ -583,7 +636,9 @@ SR_PRIV int h6xx4_build_configure(const struct h6xx4_settings *s,
+ 		dc = s->coupling[ch] == H6XX4_DC;
+ 		high_range = s->vdiv[ch] > 8;
+ 		mid_range = s->vdiv[ch] > 5;
+-		values[ch] = high_range << 6 | (1 - high_range) << 5 | mid_range << 4
++		/* Bit 7 limits the bandwidth (Windows driver bCHBWLimit). */
++		values[ch] = (s->bandwidth_limit[ch] ? 1 : 0) << 7
++			| high_range << 6 | (1 - high_range) << 5 | mid_range << 4
+ 			| (1 - mid_range) << 3 | dc << 2 | 1 << 1;
+ 	}
+ 	c = add_cmd(cmds, &n, 0);
+@@ -675,15 +730,14 @@ SR_PRIV gboolean h6xx4_roll_step(struct h6xx4_roll_state *state, int64_t pointer
+ 	return *count > 0;
+ }
+ 
++/*
++ * Bytes 0-1 trigger address, 2-3 write address, 4 phase. The SDK sums the
++ * low four bytes in a signed int and drops every capture whose write
++ * address is 0x8000 or above (a third of them on hardware); read unsigned.
++ */
+ SR_PRIV int64_t h6xx4_parse_pointer(const uint8_t *reply)
+ {
+-	int32_t low;
+-
+-	/* The SDK sums the low four bytes in a Java int and overflows. */
+-	low = (int32_t)((uint32_t)reply[0] | (uint32_t)reply[1] << 8
+-		| (uint32_t)reply[2] << 16 | (uint32_t)reply[3] << 24);
+-
+-	return (int64_t)low + ((int64_t)reply[4] << 32);
++	return (int64_t)RL32(reply) | ((int64_t)reply[4] << 32);
+ }
+ 
+ SR_PRIV uint32_t h6xx4_start_address(const struct h6xx4_settings *s,
+@@ -693,8 +747,9 @@ SR_PRIV uint32_t h6xx4_start_address(const struct h6xx4_settings *s,
+ 	int64_t address, write_pos, phase, correction, lag;
+ 	int mode, n;
+ 
+-	mode = h6xx4_sampling_mode(s->mask, s->timebase);
+-	scale = timebase_scale(s->timebase, mode);
++	mode = h6xx4_sampling_mode(s->mask, h6xx4_effective_timebase(s));
++	scale = s->divider ? TICKS_PER_CLOCK * effective_divider(s->divider)
++		: timebase_scale(s->timebase, mode);
+ 	lag = scale > 0 ? (int)(fpga_delay(fpga_version) / scale) : 0;
+ 	fraction = 1.0 * s->trigger_position / 100.0;
+ 	write_pos = (pointer >> 16) & 0xffff;
+@@ -1066,10 +1121,6 @@ static int capture_frame(const struct sr_dev_inst *sdi)
+ 
+ 	if ((ret = read_pointer(sdi->conn, &pointer)) < 0)
+ 		return ret;
+-	if (pointer < 0) {
+-		sr_err("Capture pointer out of range.");
+-		return LIBUSB_ERROR_OVERFLOW;
+-	}
+ 	n = h6xx4_channels_read(devc->settings.mask);
+ 	address = h6xx4_start_address(&devc->settings, pointer, devc->fpga_version);
+ 	if ((ret = read_block(sdi->conn, address, devc->buf, n * devc->settings.depth)) < 0)
+@@ -1093,7 +1144,6 @@ static int roll_read(const struct sr_dev_inst *sdi)
+ 	int ret, n;
+ 
+ 	devc = sdi->priv;
+-	/* Only bits 16..31 are used here, which the SDK's int overflow leaves intact. */
+ 	if ((ret = read_pointer(sdi->conn, &pointer)) < 0)
+ 		return ret;
+ 	if (!h6xx4_roll_step(&devc->roll, pointer, devc->settings.mask, &address, &count))
+diff --git a/src/hardware/hantek-6xx4/protocol.h b/src/hardware/hantek-6xx4/protocol.h
+index e4ba6ca1..a3403e3a 100644
+--- a/src/hardware/hantek-6xx4/protocol.h
++++ b/src/hardware/hantek-6xx4/protocol.h
+@@ -61,6 +61,8 @@ struct h6xx4_settings {
+ 	uint32_t depth;			/* samples per channel */
+ 	gboolean roll;
+ 	gboolean peak_detect;
++	gboolean bandwidth_limit[H6XX4_CHANNELS];
++	uint32_t divider;		/* sample clock divider; 0 takes it from the timebase */
+ };
+ 
+ /* Read position of a roll-mode acquisition. */
+@@ -103,7 +105,12 @@ struct dev_context {
+ SR_PRIV extern const uint64_t h6xx4_vdivs[H6XX4_NUM_VDIVS][2];
+ SR_PRIV extern const uint64_t h6xx4_timebases[H6XX4_NUM_TIMEBASES][2];
+ 
++#define H6XX4_SAMPLE_CLOCK	125000000.0
++
+ SR_PRIV int h6xx4_sampling_mode(uint8_t mask, unsigned int timebase);
++SR_PRIV unsigned int h6xx4_effective_timebase(const struct h6xx4_settings *s);
++SR_PRIV double h6xx4_capture_rate(const struct h6xx4_settings *s);
++SR_PRIV uint32_t h6xx4_divider_for_rate(double rate);
+ SR_PRIV double h6xx4_sample_rate(unsigned int timebase, int mode);
+ SR_PRIV unsigned int h6xx4_pcb_number(const uint8_t *field, size_t len);
+ SR_PRIV void h6xx4_sanitize_offsets(uint16_t *cal);
+-- 
+2.56.1
+

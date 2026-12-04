@@ -1,0 +1,298 @@
+From 84b89acea25b47803cfc934e50e549ff316a05bd Mon Sep 17 00:00:00 2001
+From: Andrew Shevchuk <dev.ashevchuk@gmail.com>
+Date: Fri, 4 Dec 2026 20:19:36 +0200
+Subject: [PATCH 1/6] hantek-6xx4: Initial driver skeleton.
+
+---
+ Makefile.am                         |   6 ++
+ configure.ac                        |   1 +
+ src/hardware/hantek-6xx4/api.c      | 154 ++++++++++++++++++++++++++++
+ src/hardware/hantek-6xx4/protocol.c |  43 ++++++++
+ src/hardware/hantek-6xx4/protocol.h |  35 +++++++
+ 5 files changed, 239 insertions(+)
+ create mode 100644 src/hardware/hantek-6xx4/api.c
+ create mode 100644 src/hardware/hantek-6xx4/protocol.c
+ create mode 100644 src/hardware/hantek-6xx4/protocol.h
+
+diff --git a/Makefile.am b/Makefile.am
+index 3b68142f..acb7bc61 100644
+--- a/Makefile.am
++++ b/Makefile.am
+@@ -424,6 +424,12 @@ src_libdrivers_la_SOURCES += \
+ 	src/hardware/hantek-4032l/protocol.c \
+ 	src/hardware/hantek-4032l/api.c
+ endif
++if HW_HANTEK_6XX4
++src_libdrivers_la_SOURCES += \
++	src/hardware/hantek-6xx4/protocol.h \
++	src/hardware/hantek-6xx4/protocol.c \
++	src/hardware/hantek-6xx4/api.c
++endif
+ if HW_HANTEK_6XXX
+ src_libdrivers_la_SOURCES += \
+ 	src/hardware/hantek-6xxx/protocol.h \
+diff --git a/configure.ac b/configure.ac
+index 024dd4da..6b0e418e 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -339,6 +339,7 @@ SR_DRIVER([GW Instek GPD], [gwinstek-gpd], [serial_comm])
+ SR_DRIVER([GW Instek PSP], [gwinstek-psp], [serial_comm])
+ SR_DRIVER([Hameg HMO], [hameg-hmo])
+ SR_DRIVER([Hantek 4032L], [hantek-4032l], [libusb])
++SR_DRIVER([Hantek 6xx4], [hantek-6xx4])
+ SR_DRIVER([Hantek 6xxx], [hantek-6xxx], [libusb])
+ SR_DRIVER([Hantek DSO], [hantek-dso], [libusb])
+ SR_DRIVER([HP 3457A], [hp-3457a])
+diff --git a/src/hardware/hantek-6xx4/api.c b/src/hardware/hantek-6xx4/api.c
+new file mode 100644
+index 00000000..f443374e
+--- /dev/null
++++ b/src/hardware/hantek-6xx4/api.c
+@@ -0,0 +1,154 @@
++/*
++ * This file is part of the libsigrok project.
++ *
++ * Copyright (C) 2026 Andrew Shevchuk <dev.ashevchuk@gmail.com>
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++#include <config.h>
++#include "protocol.h"
++
++static struct sr_dev_driver hantek_6xx4_driver_info;
++
++static GSList *scan(struct sr_dev_driver *di, GSList *options)
++{
++	struct drv_context *drvc;
++	GSList *devices;
++
++	(void)options;
++
++	devices = NULL;
++	drvc = di->context;
++	drvc->instances = NULL;
++
++	/* TODO: scan for devices, either based on a SR_CONF_CONN option
++	 * or on a USB scan. */
++
++	return devices;
++}
++
++static int dev_open(struct sr_dev_inst *sdi)
++{
++	(void)sdi;
++
++	/* TODO: get handle from sdi->conn and open it. */
++
++	return SR_OK;
++}
++
++static int dev_close(struct sr_dev_inst *sdi)
++{
++	(void)sdi;
++
++	/* TODO: get handle from sdi->conn and close it. */
++
++	return SR_OK;
++}
++
++static int config_get(uint32_t key, GVariant **data,
++	const struct sr_dev_inst *sdi, const struct sr_channel_group *cg)
++{
++	int ret;
++
++	(void)sdi;
++	(void)data;
++	(void)cg;
++
++	ret = SR_OK;
++	switch (key) {
++	/* TODO */
++	default:
++		return SR_ERR_NA;
++	}
++
++	return ret;
++}
++
++static int config_set(uint32_t key, GVariant *data,
++	const struct sr_dev_inst *sdi, const struct sr_channel_group *cg)
++{
++	int ret;
++
++	(void)sdi;
++	(void)data;
++	(void)cg;
++
++	ret = SR_OK;
++	switch (key) {
++	/* TODO */
++	default:
++		ret = SR_ERR_NA;
++	}
++
++	return ret;
++}
++
++static int config_list(uint32_t key, GVariant **data,
++	const struct sr_dev_inst *sdi, const struct sr_channel_group *cg)
++{
++	int ret;
++
++	(void)sdi;
++	(void)data;
++	(void)cg;
++
++	ret = SR_OK;
++	switch (key) {
++	/* TODO */
++	default:
++		return SR_ERR_NA;
++	}
++
++	return ret;
++}
++
++static int dev_acquisition_start(const struct sr_dev_inst *sdi)
++{
++	/* TODO: configure hardware, reset acquisition state, set up
++	 * callbacks and send header packet. */
++
++	(void)sdi;
++
++	return SR_OK;
++}
++
++static int dev_acquisition_stop(struct sr_dev_inst *sdi)
++{
++	/* TODO: stop acquisition. */
++
++	(void)sdi;
++
++	return SR_OK;
++}
++
++static struct sr_dev_driver hantek_6xx4_driver_info = {
++	.name = "hantek-6xx4",
++	.longname = "Hantek 6xx4",
++	.api_version = 1,
++	.init = std_init,
++	.cleanup = std_cleanup,
++	.scan = scan,
++	.dev_list = std_dev_list,
++	.dev_clear = std_dev_clear,
++	.config_get = config_get,
++	.config_set = config_set,
++	.config_list = config_list,
++	.dev_open = dev_open,
++	.dev_close = dev_close,
++	.dev_acquisition_start = dev_acquisition_start,
++	.dev_acquisition_stop = dev_acquisition_stop,
++	.context = NULL,
++};
++SR_REGISTER_DEV_DRIVER(hantek_6xx4_driver_info);
+diff --git a/src/hardware/hantek-6xx4/protocol.c b/src/hardware/hantek-6xx4/protocol.c
+new file mode 100644
+index 00000000..34066e2a
+--- /dev/null
++++ b/src/hardware/hantek-6xx4/protocol.c
+@@ -0,0 +1,43 @@
++/*
++ * This file is part of the libsigrok project.
++ *
++ * Copyright (C) 2026 Andrew Shevchuk <dev.ashevchuk@gmail.com>
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++#include <config.h>
++#include "protocol.h"
++
++SR_PRIV int hantek_6xx4_receive_data(int fd, int revents, void *cb_data)
++{
++	const struct sr_dev_inst *sdi;
++	struct dev_context *devc;
++
++	(void)fd;
++
++	sdi = cb_data;
++	if (!sdi)
++		return TRUE;
++
++	devc = sdi->priv;
++	if (!devc)
++		return TRUE;
++
++	if (revents == G_IO_IN) {
++		/* TODO */
++	}
++
++	return TRUE;
++}
+diff --git a/src/hardware/hantek-6xx4/protocol.h b/src/hardware/hantek-6xx4/protocol.h
+new file mode 100644
+index 00000000..5ea722e6
+--- /dev/null
++++ b/src/hardware/hantek-6xx4/protocol.h
+@@ -0,0 +1,35 @@
++/*
++ * This file is part of the libsigrok project.
++ *
++ * Copyright (C) 2026 Andrew Shevchuk <dev.ashevchuk@gmail.com>
++ *
++ * This program is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++#ifndef LIBSIGROK_HARDWARE_HANTEK_6XX4_PROTOCOL_H
++#define LIBSIGROK_HARDWARE_HANTEK_6XX4_PROTOCOL_H
++
++#include <stdint.h>
++#include <glib.h>
++#include <libsigrok/libsigrok.h>
++#include "libsigrok-internal.h"
++
++#define LOG_PREFIX "hantek-6xx4"
++
++struct dev_context {
++};
++
++SR_PRIV int hantek_6xx4_receive_data(int fd, int revents, void *cb_data);
++
++#endif
+-- 
+2.56.1
+
