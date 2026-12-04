@@ -133,6 +133,27 @@ Hantek's Windows software with the inputs disconnected; it rewrites the
 offset table in the EEPROM, and this tool picks the new table up. Back the
 EEPROM up first (see `backup/`).
 
+## Firmware images
+
+The repository holds every piece of firmware of the tested unit, so a
+damaged scope can be restored:
+
+| File | Size | Content | How it was read |
+|---|---|---|---|
+| `backup/raw/24lc64.bin` | 8 KB | whole 24LC64 EEPROM, factory state: FX2 firmware, device info, factory calibration | TL866II Plus, chip desoldered |
+| `backup/raw/24lc64-current.bin` | 8 KB | whole EEPROM, current state (calibration after the vendor self-calibration) | backup made by Hantek's Windows software over USB |
+| `backup/raw/mx25l4006e.bin` | 512 KB | MX25L4006E SPI flash: Spartan-6 FPGA bitstream | over USB, `backup/tools/dump_flash.py` |
+| `firmware/fx2-code.bin` | 5084 B | FX2 (8051) code extracted from the EEPROM image | `tools/fx2_firmware.py` |
+
+SHA-256: `24lc64.bin` `aace1bf1b4f230c7…`,
+`24lc64-current.bin` `2b9d0898f6da5121…`,
+`mx25l4006e.bin` `5f5a93ac8d52c7ae…`,
+`fx2-code.bin` `2b4f2585832563a5…` (full values in
+`backup/raw/SHA256SUMS` and `firmware/SHA256SUMS`). The calibration blocks alone, with restore
+tools, are in `backup/data/` (current) and `backup/data-factory-2016/`.
+How to restore each part is in `backup/README.md`; what the firmware does
+is in `firmware/README.md`.
+
 ## libsigrok driver
 
 The driver `hantek-6xx4` is developed against libsigrok git master, on the
