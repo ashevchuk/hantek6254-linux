@@ -86,7 +86,7 @@ python3 hantek6254.py capture -o long.csv --channels 1 --vdiv 200mV --probe 10 \
 shorter than the sample interval stay visible on slow timebases. The
 record then alternates the maximum and the minimum of each interval; which
 of the two comes first differs between captures, so read the record in
-pairs.
+pairs, with one sample of timing uncertainty.
 
 ## Roll mode
 

@@ -188,9 +188,12 @@ declares `dsoHTSetPeakDetect`, but this DLL does not export it, and
 On hardware, a 1 kHz square at 200 ms/div (1250 Sa/s) aliases to an
 irregular pattern without peak detect; with it every pair of samples holds
 one maximum and one minimum, on 1, 2 and 4 channels. The order within the
-pair varied between captures (maximum first in some, minimum first in
-others); the Windows driver rounds the read start address to a multiple
-of 8, which may fix the order, but that is not verified.
+pair varied between captures with 2 and 4 channels (maximum first in some,
+minimum first in others) and was stable with one channel. Rounding the
+read start address to a multiple of 8, as the Windows driver does, does
+not change that (tested, 4 captures per channel count); the order follows
+the hardware phase. A record cannot tell which sample of a pair belongs to
+the earlier interval, so peak-detect timing is good to one sample.
 
 ## Roll mode
 
