@@ -1,0 +1,89 @@
+From 9379fabe44242851f406150b392f52bf89798a78 Mon Sep 17 00:00:00 2001
+From: Andrew Shevchuk <dev.ashevchuk@gmail.com>
+Date: Sat, 5 Dec 2026 00:32:59 +0200
+Subject: [PATCH] binding/device: Bind trigger level, trigger position and peak
+ detection.
+
+Oscilloscope drivers offer SR_CONF_TRIGGER_LEVEL and SR_CONF_HORIZ_TRIGGERPOS
+as doubles and SR_CONF_PEAK_DETECTION as a boolean, but the device popup
+skipped them, so these settings could not be changed from PulseView.
+---
+ pv/binding/device.cpp | 22 ++++++++++++++++++++++
+ pv/binding/device.hpp |  4 ++++
+ 2 files changed, 26 insertions(+)
+
+diff --git a/pv/binding/device.cpp b/pv/binding/device.cpp
+index 855052cd..585cdab9 100644
+--- a/pv/binding/device.cpp
++++ b/pv/binding/device.cpp
+@@ -24,6 +24,7 @@
+ #include "device.hpp"
+ 
+ #include <pv/prop/bool.hpp>
++#include <pv/prop/double.hpp>
+ #include <pv/prop/enum.hpp>
+ #include <pv/prop/int.hpp>
+ 
+@@ -44,6 +45,7 @@ using sigrok::ConfigKey;
+ using sigrok::Error;
+ 
+ using pv::prop::Bool;
++using pv::prop::Double;
+ using pv::prop::Enum;
+ using pv::prop::Int;
+ using pv::prop::Property;
+@@ -124,9 +126,19 @@ Device::Device(shared_ptr<sigrok::Configurable> configurable) :
+ 		case SR_CONF_POWER_OFF:
+ 		case SR_CONF_AVERAGING:
+ 		case SR_CONF_CONTINUOUS:
++		case SR_CONF_PEAK_DETECTION:
+ 			bind_bool(descr, "", get, set);
+ 			break;
+ 
++		case SR_CONF_TRIGGER_LEVEL:
++			bind_double(descr, "", " V", 3, pair<double, double>(-1000.0, 1000.0), 0.1,
++				get, set);
++			break;
++
++		case SR_CONF_HORIZ_TRIGGERPOS:
++			bind_double(descr, "", "", 2, pair<double, double>(0.0, 1.0), 0.05, get, set);
++			break;
++
+ 		case SR_CONF_TIMEBASE:
+ 			bind_enum(descr, "", key, capabilities, get, set, print_timebase);
+ 			break;
+@@ -194,6 +206,16 @@ void Device::bind_enum(const QString &name, const QString &desc,
+ 	}
+ }
+ 
++void Device::bind_double(const QString &name, const QString &desc, QString suffix,
++	int decimals, optional< pair<double, double> > range, optional<double> step,
++	Property::Getter getter, Property::Setter setter)
++{
++	assert(configurable_);
++
++	properties_.push_back(shared_ptr<Property>(new Double(name, desc, decimals,
++		suffix, range, step, getter, setter)));
++}
++
+ void Device::bind_int(const QString &name, const QString &desc, QString suffix,
+ 	optional< pair<int64_t, int64_t> > range, Property::Getter getter,
+ 	Property::Setter setter, QString special_value_text)
+diff --git a/pv/binding/device.hpp b/pv/binding/device.hpp
+index 30d89ddd..d6bd3d8b 100644
+--- a/pv/binding/device.hpp
++++ b/pv/binding/device.hpp
+@@ -60,6 +60,10 @@ private:
+ 		set<const sigrok::Capability *> capabilities,
+ 		prop::Property::Getter getter, prop::Property::Setter setter,
+ 		function<QString (Glib::VariantBase)> printer = print_gvariant);
++	void bind_double(const QString &name, const QString &desc, QString suffix,
++		int decimals, boost::optional< pair<double, double> > range,
++		boost::optional<double> step,
++		prop::Property::Getter getter, prop::Property::Setter setter);
+ 	void bind_int(const QString &name, const QString &desc, QString suffix,
+ 		boost::optional< pair<int64_t, int64_t> > range,
+ 		prop::Property::Getter getter, prop::Property::Setter setter,
+-- 
+2.56.1
+

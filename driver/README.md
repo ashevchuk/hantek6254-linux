@@ -14,6 +14,7 @@ It will also be offered upstream through a libsigrok fork.
 | 0006 | bandwidth limit (`filter`), sample rate as a 125 MHz divider (`samplerate`), unsigned capture pointer |
 | 0007 | acquisition stop handled in the session thread (stopping from PulseView's GUI thread) |
 | 0008 | sample values with enough digits to resolve one ADC step |
+| 0009 | trigger position also as `capture_ratio` (percent), the form PulseView offers |
 
 ## Build
 
@@ -27,7 +28,7 @@ git am /path/to/hantek6254-linux/driver/*.patch
 make -j$(nproc) && make install
 ```
 
-Then build sigrok-cli (or PulseView) from git against that prefix
+Then build sigrok-cli (or PulseView, see `../pulseview/`) from git against that prefix
 (`PKG_CONFIG_PATH=$HOME/opt/sigrok/lib/pkgconfig`) and run it with
 `LD_LIBRARY_PATH=$HOME/opt/sigrok/lib`. The keys are listed in the main
 README. `driver-tests/run.sh /path/to/libsigrok` checks the command

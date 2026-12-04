@@ -211,6 +211,7 @@ on that (an issue of the output module), so use `-O analog` or `-O srzip`.
 | `harness/` | JVM harness that runs Hantek's Android SDK against a fake device to record the test vectors; see `harness/README.md` |
 | `firmware/` | the FX2 firmware extracted from the EEPROM, and what each on-board firmware is; see `firmware/README.md` |
 | `driver/` | the libsigrok driver as a patch series; see `driver/README.md` |
+| `pulseview/` | a PulseView patch for the trigger and peak-detect controls, and notes on using the scope in PulseView |
 | `driver-tests/` | tests of the libsigrok driver's command encoding against the SDK vectors; see `driver-tests/README.md` |
 | `tools/` | analysis tools: FX2 firmware extraction, usbmon trace decoding, Ghidra scripts; see `tools/README.md` |
 | `docs/reverse-engineering.md` | where each part of the protocol comes from and how it was checked |
