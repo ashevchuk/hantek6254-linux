@@ -66,6 +66,19 @@ Run the tests (no hardware needed):
 cd hantek6254 && python3 -m unittest discover -s tests
 ```
 
+## Roll mode
+
+For slow signals (500 ms/div to 1000 s/div) `roll` records continuously
+for a given time, without trigger:
+
+```
+python3 hantek6254.py roll -o slow.csv --duration 600 \
+    --channels 1 --vdiv 200mV --probe 10 --zero 32 --timebase 500ms
+```
+
+The sample rate is 250 samples per division (500 Sa/s at 500 ms/div); the
+file grows while recording.
+
 ## Calibration
 
 The device stores per-channel offset and gain tables in its EEPROM. The

@@ -65,6 +65,7 @@ class Settings:
     trigger_level: int = 128  # ADC code
     trigger_position: int = 50  # percent of the record before the trigger
     depth: int = DEFAULT_DEPTH
+    roll: bool = False
 
     @property
     def mask(self) -> int:
@@ -523,3 +524,42 @@ def deinterleave(packets: list, n: int, samples: int) -> list:
             for ch in range(n):
                 out[ch][position] = code_from_raw(packet[n * k + ch])
     return out
+
+
+ROLL_WRAP = 65535  # both vendor drivers wrap the roll read position at 0xFFFF, not 0x10000
+ROLL_MAX_SAMPLES = DEFAULT_DEPTH  # samples per channel the SDK fetches per roll read
+FIRST_ROLL_TIMEBASE = 25  # 500 ms/div; the SDK switches to roll mode from here
+
+
+@dataclass
+class RollState:
+    last: int = 0  # buffer address up to which data has been read
+    started: bool = False  # the first read only latches the write position
+
+
+def roll_step(state: RollState, pointer: int, mask: int) -> tuple:
+    """Plan one roll read from a pointer reply (v.b(short[]..., g)).
+
+    Returns (address, samples per channel, channels read) or None when there
+    is nothing to read; updates state.
+    """
+    _, n = read_layout(mask)
+    write = (pointer >> 16) & 0xFFFF
+    available = write - state.last if write >= state.last else write + ADDRESS_WRAP - state.last
+    available -= available % n
+    if available <= 1:
+        return None
+    if not state.started:
+        state.started = True
+        state.last = write
+        return None
+    if available > ROLL_MAX_SAMPLES * n:
+        available = ROLL_MAX_SAMPLES * n
+        write = state.last + available
+        if write > ROLL_WRAP:
+            write -= ROLL_WRAP
+    odd = available % 2
+    address = state.last
+    count = available // n - odd
+    state.last = write - odd
+    return address, count, n

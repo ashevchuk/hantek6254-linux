@@ -27,6 +27,7 @@ def settings_from_args(args: dict) -> protocol.Settings:
         trigger_source=int(a["src"]),
         trigger_level=int(a["tlevel"]),
         trigger_position=int(a["hpos"]),
+        roll=a.get("roll") == "1",
     )
 
 

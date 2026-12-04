@@ -168,8 +168,58 @@ class Hantek6254:
         self._command(protocol.cmd_gain_calibration(self.cal_gains, s))
         self._command(protocol.cmd_trigger_level(s.trigger_level))
         self._command(protocol.cmd_trigger_edge(s.slope))
-        self._command(protocol.cmd_start(s.auto_sweep))
+        self._command(protocol.cmd_start(s.auto_sweep, s.roll))
         return mode
+
+    def _read_pointer(self, allow_overflow: bool = False) -> int:
+        self._command(protocol.cmd_pointer())
+        reply = self._reply()
+        if len(reply) < 5:
+            raise OSError(f"pointer reply too short: {reply.hex()}")
+        pointer = protocol.parse_pointer(reply)
+        # The SDK abandons a normal capture on the overflowed value; its roll read
+        # only takes bits 16..31, which the overflow leaves intact.
+        if pointer < 0 and not allow_overflow:
+            raise OSError(f"capture pointer overflows the SDK arithmetic: {reply[:5].hex()}")
+        return pointer
+
+    def _read_block(self, n: int, samples: int) -> list:
+        length = n * samples
+        self._command(protocol.cmd_read(length))
+        packet_size = self._packet_size()
+        packets, received = [], 0
+        for _ in range(-(-length // packet_size)):
+            packet = self.t.bulk_in(packet_size)
+            if not packet:
+                break
+            packets.append(packet)
+            received += len(packet)
+        if received < length:
+            raise OSError(f"read: received {received} bytes, expected {length}")
+        return protocol.deinterleave(packets, n, samples)
+
+    def _by_channel(self, s: Settings, order: list, data: list, samples: int) -> dict:
+        channels = {}
+        for slot, ch in enumerate(order):
+            if not s.enabled[ch]:
+                continue
+            codes = data[slot]
+            if s.coupling[ch] == protocol.COUPLINGS.index("GND"):
+                codes = [s.level[ch]] * samples
+            channels[ch] = codes
+        return channels
+
+    def roll_read(self, s: Settings, state: "protocol.RollState") -> dict:
+        """Fetch the samples written since the previous roll read (empty dict if none)."""
+        plan = protocol.roll_step(state, self._read_pointer(allow_overflow=True), s.mask)
+        if plan is None:
+            return {}
+        address, count, n = plan
+        if count <= 0:
+            return {}
+        self._command(protocol.cmd_read_address(address))
+        order, _ = protocol.read_layout(s.mask)
+        return self._by_channel(s, order, self._read_block(n, count), count)
 
     def rearm(self, s: Settings) -> None:
         self._command(protocol.cmd_start(s.auto_sweep))
@@ -183,37 +233,10 @@ class Hantek6254:
 
     def read_capture(self, s: Settings, status: int) -> Capture:
         """Fetch the buffer after the status reported it ready."""
-        self._command(protocol.cmd_pointer())
-        reply = self._reply()
-        if len(reply) < 5:
-            raise OSError(f"pointer reply too short: {reply.hex()}")
-        pointer = protocol.parse_pointer(reply)
-        if pointer < 0:
-            raise OSError(f"capture pointer overflows the SDK arithmetic: {reply[:5].hex()}")
+        pointer = self._read_pointer()
         order, n = protocol.read_layout(s.mask)
-        samples = s.depth
         self._command(protocol.cmd_read_address(protocol.start_address(s, pointer, self.fpga)))
-        length = n * samples
-        self._command(protocol.cmd_read(length))
-        packet_size = self._packet_size()
-        packets = []
-        for _ in range(-(-length // packet_size)):
-            packet = self.t.bulk_in(packet_size)
-            if not packet:
-                break
-            packets.append(packet)
-        received = sum(len(p) for p in packets)
-        if received != length:
-            raise OSError(f"capture: received {received} bytes, expected {length}")
-        data = protocol.deinterleave(packets, n, samples)
-        channels = {}
-        for slot, ch in enumerate(order):
-            if not s.enabled[ch]:
-                continue
-            codes = data[slot]
-            if s.coupling[ch] == protocol.COUPLINGS.index("GND"):
-                codes = [s.level[ch]] * samples
-            channels[ch] = codes
+        channels = self._by_channel(s, order, self._read_block(n, s.depth), s.depth)
         mode = protocol.sampling_mode(s.mask, s.timebase)
         return Capture(bool(status & protocol.STATUS_TRIGGERED), protocol.sample_rate(s.timebase, mode), channels)
 

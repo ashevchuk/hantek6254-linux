@@ -153,6 +153,29 @@ The device holds a finished capture until the next start command, so every
 capture after the first needs `03` again; the Windows software sends it
 before each capture.
 
+## Roll mode
+
+From 500 ms/div the SDK starts the capture with flag bit 1 set
+(`03 00 03 00` with auto sweep) and reads new data every 100 ms instead of
+waiting for a ready status (SDK `v.b(short[]..., g)`; the Windows driver's
+`dsoHTGetRollData` does the same):
+
+1. `0D 00`: the write position is pointer bits 16..31. Only those bits are
+   used, so the 32-bit overflow that aborts a normal capture does not
+   matter here.
+2. Available = write position - last read position (plus 65536 when the
+   write position has wrapped), rounded down to a multiple of the channels
+   read. Nothing is read if it is 1 or less. The first read after the
+   start only latches the write position.
+3. At most 4096 samples per channel are read; a larger gap is skipped by
+   advancing the last position by exactly that much (wrapping at 65535).
+4. With an odd amount, one sample is left for the next read.
+5. `0E 00 <last:2>`, then `05 00 <length/2:2>` and the bulk packets, as in
+   a normal capture; the last position becomes the write position.
+
+Verified on hardware: 150 s of a 1 Hz pulse at 500 ms/div, every period
+exactly 500 samples across about 1500 reads.
+
 ## Behaviour seen on hardware
 
 - After relays or offset DACs change, the input drifts for a few ms; the

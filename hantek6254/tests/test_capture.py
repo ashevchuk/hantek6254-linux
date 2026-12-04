@@ -18,6 +18,8 @@ class CaptureTest(unittest.TestCase):
     def test_capture_matches_sdk_traffic_and_samples(self):
         for name in vector_names():
             vector = load_vector(name)
+            if vector["args"].get("roll") == "1":
+                continue  # roll vectors have no single capture; see test_roll
             sdk = result(vector)
             with self.subTest(vector=name):
                 traffic = transfers(vector, "open") + transfers(vector, "configure") + transfers(vector, "capture")

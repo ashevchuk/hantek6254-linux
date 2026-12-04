@@ -38,6 +38,11 @@ sha256sum vendor/ht6000api.aar
 
 `vendor/` and `build/` are ignored by git.
 
+`roll=1 ptrs=p1,p2,...` makes the harness run the SDK's roll read once
+per pointer reply instead of a capture and print the SDK's read state after
+each; the `roll_*` vectors cover 1-4 channels, odd gaps, capped reads and
+the buffer wrap.
+
 ## Building and running
 
 ```

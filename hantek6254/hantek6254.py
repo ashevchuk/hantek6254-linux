@@ -12,6 +12,7 @@ from device import Hantek6254
 from usbfs import UsbfsTransport
 
 STATUS_POLL_S = 0.003  # the SDK polls every 3 ms in normal capture mode
+ROLL_POLL_S = 0.1  # the SDK reads roll data every 100 ms
 # After relays and offset DACs change, the input drifts for a few ms; a capture
 # armed by configure() records that drift, so it is discarded by re-arming.
 FRONTEND_SETTLE_S = 0.2
@@ -77,30 +78,71 @@ def wait_ready(device: Hantek6254, timeout: float) -> int:
         time.sleep(STATUS_POLL_S)
 
 
+def write_header(f, title: str, device: Hantek6254, s: protocol.Settings, probe: list, rate: float,
+                 timebase: str, extra: tuple = ()) -> None:
+    f.write(f"# Hantek 6254BD {title}\n")
+    f.write(f"# time: {datetime.datetime.now().astimezone().isoformat(timespec='seconds')}\n")
+    f.write(f"# device: fpga 0x{device.fpga:04x}, pcb {device.info.pcb_version}, serial {device.info.serial}\n")
+    f.write(f"# offset calibration: {'eeprom' if device.offsets_calibrated else 'UNCALIBRATED (sdk defaults)'}\n")
+    f.write("# gain calibration: " + ("full EEPROM table (as vendor Windows software)" if device.full_gain_calibration
+                                      else "Android SDK partial decode") + "\n")
+    f.write(f"# sample rate: {rate:g} Sa/s per channel\n")
+    f.write(f"# timebase: {timebase}/div\n")
+    for line in extra:
+        f.write(f"# {line}\n")
+    for ch in range(protocol.CHANNELS):
+        if s.enabled[ch]:
+            f.write(f"# CH{ch + 1}: {protocol.VDIVS[s.vdiv[ch]]}/div at the input, probe x{probe[ch]:g}, "
+                    f"{protocol.COUPLINGS[s.coupling[ch]]}, zero code {s.level[ch]}\n")
+
+
 def write_csv(path: Path, device: Hantek6254, s: protocol.Settings, probe: list, capture, args) -> None:
     trigger_index = s.depth * s.trigger_position // 100
     channels = sorted(capture.channels)
     with path.open("w") as f:
-        f.write("# Hantek 6254BD capture\n")
-        f.write(f"# time: {datetime.datetime.now().astimezone().isoformat(timespec='seconds')}\n")
-        f.write(f"# device: fpga 0x{device.fpga:04x}, pcb {device.info.pcb_version}, serial {device.info.serial}\n")
-        f.write(f"# offset calibration: {'eeprom' if device.offsets_calibrated else 'UNCALIBRATED (sdk defaults)'}\n")
-        f.write("# gain calibration: " + ("full EEPROM table (as vendor Windows software)" if device.full_gain_calibration
-                                          else "Android SDK partial decode") + "\n")
-        f.write(f"# sample rate: {capture.sample_rate:g} Sa/s per channel\n")
-        f.write(f"# timebase: {args.timebase}/div\n")
-        f.write(f"# sweep: {args.sweep}, triggered: {'yes' if capture.triggered else 'NO'}\n")
-        f.write(f"# trigger: CH{args.trigger_source} {args.slope} at {args.trigger_level:g} V "
-                f"(code {s.trigger_level}), position {s.trigger_position}% (t=0 at sample {trigger_index})\n")
-        for ch in channels:
-            f.write(f"# CH{ch + 1}: {protocol.VDIVS[s.vdiv[ch]]}/div at the input, probe x{probe[ch]:g}, "
-                    f"{protocol.COUPLINGS[s.coupling[ch]]}, zero code {s.level[ch]}\n")
+        write_header(f, "capture", device, s, probe, capture.sample_rate, args.timebase, (
+            f"sweep: {args.sweep}, triggered: {'yes' if capture.triggered else 'NO'}",
+            f"trigger: CH{args.trigger_source} {args.slope} at {args.trigger_level:g} V "
+            f"(code {s.trigger_level}), position {s.trigger_position}% (t=0 at sample {trigger_index})"))
         f.write("time_s," + ",".join(f"ch{ch + 1}_v" for ch in channels) + "\n")
         scale = {ch: protocol.volts_per_code(s.vdiv[ch], probe[ch]) for ch in channels}
         for i in range(s.depth):
             t = (i - trigger_index) / capture.sample_rate
             values = ",".join(f"{(capture.channels[ch][i] - s.level[ch]) * scale[ch]:.6g}" for ch in channels)
             f.write(f"{t:.9g},{values}\n")
+
+
+def cmd_roll(args) -> None:
+    args.sweep, args.position, args.trigger_source, args.trigger_level, args.slope = "auto", 50, 1, 0.0, "rising"
+    args.depth = protocol.DEFAULT_DEPTH
+    s, probe = build_settings(args)
+    s.roll = True
+    path = Path(args.output)
+    if path.exists():
+        sys.exit(f"refusing to overwrite {path}")
+    channels = [ch for ch in range(protocol.CHANNELS) if s.enabled[ch]]
+    scale = {ch: protocol.volts_per_code(s.vdiv[ch], probe[ch]) for ch in channels}
+    rate = protocol.sample_rate(s.timebase, protocol.sampling_mode(s.mask, s.timebase))
+    with UsbfsTransport() as transport, path.open("w") as f:
+        device = Hantek6254(transport, full_gain_calibration=not args.sdk_gain_calibration)
+        device.open()
+        device.configure(s)
+        write_header(f, "roll recording", device, s, probe, rate, args.timebase)
+        f.write("time_s," + ",".join(f"ch{ch + 1}_v" for ch in channels) + "\n")
+        state = protocol.RollState()
+        written = 0
+        deadline = time.monotonic() + args.duration
+        while time.monotonic() < deadline:
+            block = device.roll_read(s, state)
+            if block:
+                count = len(block[channels[0]])
+                for i in range(count):
+                    values = ",".join(f"{(block[ch][i] - s.level[ch]) * scale[ch]:.6g}" for ch in channels)
+                    f.write(f"{(written + i) / rate:.9g},{values}\n")
+                written += count
+                f.flush()
+            time.sleep(ROLL_POLL_S)
+    print(f"{path}: {written} samples at {rate:g} Sa/s")
 
 
 def output_paths(base: Path, count: int) -> list:
@@ -134,6 +176,20 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(required=True)
     sub.add_parser("info", help="print device versions").set_defaults(func=cmd_info)
+
+    roll = sub.add_parser("roll", help="record continuously in roll mode to CSV")
+    roll.set_defaults(func=cmd_roll)
+    roll.add_argument("-o", "--output", required=True, help="CSV file")
+    roll.add_argument("--duration", type=float, required=True, help="seconds to record")
+    roll.add_argument("--channels", default="1", help="enabled channels, e.g. 1 or 1,2")
+    roll.add_argument("--vdiv", default="1V", help="V/div at the scope input, one or per channel")
+    roll.add_argument("--probe", default="1", help="probe attenuation, one or per channel")
+    roll.add_argument("--coupling", default="DC", help="DC, AC or GND; one or per channel")
+    roll.add_argument("--zero", default="128", help="screen code (0..255) of 0 V; one or per channel")
+    roll.add_argument("--timebase", default="500ms", choices=protocol.TIMEBASES[protocol.FIRST_ROLL_TIMEBASE:],
+                      metavar="TB", help="time/div, 500ms .. 1000s")
+    roll.add_argument("--sdk-gain-calibration", action="store_true",
+                      help="decode the EEPROM gain table like the Android SDK")
 
     cap = sub.add_parser("capture", help="capture to CSV")
     cap.set_defaults(func=cmd_capture)

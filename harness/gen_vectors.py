@@ -47,6 +47,18 @@ def scenarios():
             yield f"hpos_{hpos}_{set_name}", {"hpos": str(hpos), "en": CHANNEL_SETS[set_name]}
     for status in [3, 2, 0x0303]:
         yield f"status_{status}", {"status": str(status)}
+    # Roll mode: successive pointer replies; first read only latches the position,
+    # gaps above 4096 samples per channel are capped, the write position wraps at 64K.
+    # The sequences cover an odd one-channel gap (1600 -> 1603) and a capped read
+    # that runs past the end of the buffer (63000 -> 10000).
+    roll_sequences = {"a": [1000, 1600, 1601, 1603, 5000, 30000, 200, 4300],
+                      "b": [60000, 63000, 10000, 12000, 12001]}
+    for set_name in ["1ch_a", "1ch_c", "2ch_ab", "3ch", "4ch"]:
+        for tb in ["Tdiv500ms", "Tdiv1s"]:
+            for seq_name, pointers in roll_sequences.items():
+                yield (f"roll_{set_name}_{tb}_{seq_name}",
+                       {"en": CHANNEL_SETS[set_name], "tb": tb, "roll": "1",
+                        "ptrs": ",".join(str(p << 16) for p in pointers)})
     # The SDK uses bits 16..31 (write position) and 32..47 (phase) of the pointer reply.
     for ptr in [100 << 16, 4000 << 16, 65535 << 16, (5 << 32) | (2000 << 16)]:
         for set_name in ["1ch_a", "2ch_ab", "4ch"]:
@@ -61,7 +73,7 @@ def run(name, args):
     if proc.returncode != 0:
         raise RuntimeError(f"{name}: harness exited {proc.returncode}: {proc.stderr.strip()}")
     records = [json.loads(line) for line in proc.stdout.splitlines()]
-    if not records or "result" not in records[-2]:
+    if not records or not ("result" in records[-2] or "roll" in records[-2]):
         raise RuntimeError(f"{name}: harness output has no result record")
     return name, {"name": name, "args": args, "records": records}
 
