@@ -121,6 +121,9 @@ EEPROM up first (see `backup/`).
 | `hantek6254/tests/` | tests that replay recorded SDK traffic; `vectors/` holds 209 recorded scenarios |
 | `backup/` | EEPROM dumps of one unit and tools to dump and restore calibration; see `backup/README.md` |
 | `harness/` | JVM harness that runs Hantek's Android SDK against a fake device to record the test vectors; see `harness/README.md` |
+| `firmware/` | the FX2 firmware extracted from the EEPROM, and what each on-board firmware is; see `firmware/README.md` |
+| `tools/` | analysis tools: FX2 firmware extraction, usbmon trace decoding, Ghidra scripts; see `tools/README.md` |
+| `docs/reverse-engineering.md` | where each part of the protocol comes from and how it was checked |
 | `docs/protocol.md` | USB protocol as implemented, with known vendor quirks |
 | `docs/design.md` | goals, decisions and verification of the capture utility |
 
@@ -133,5 +136,6 @@ the calibration block, with a read-back check.
 
 ## License
 
-GPL-3.0-or-later, see `LICENSE`. The EEPROM image in `backup/raw/` contains
-Hantek's FX2 firmware and is not covered by this license.
+GPL-3.0-or-later, see `LICENSE`. The images in `backup/raw/` and
+`firmware/` contain Hantek's FX2 firmware and FPGA bitstream and are not
+covered by this license.
