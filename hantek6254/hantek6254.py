@@ -60,7 +60,12 @@ def build_settings(args) -> tuple:
         trigger_position=args.position,
         depth=args.depth,
         peak_detect=args.peak_detect,
+        pulse_width_ns=round(args.pulse_width * 1e9) if args.pulse_width else 0,
+        pulse_condition=protocol.PULSE_CONDITIONS.index(args.pulse_condition),
+        pulse_positive=args.pulse_polarity == "positive",
     )
+    if not 0 <= s.pulse_width_ns <= protocol.PULSE_MAX_NS:
+        sys.exit(f"--pulse-width must be up to {protocol.PULSE_MAX_NS / 1e9:.1f} s")
     try:
         protocol.check_depth(s)
     except ValueError as e:
@@ -104,7 +109,9 @@ def write_csv(path: Path, device: Hantek6254, s: protocol.Settings, probe: list,
         write_header(f, "capture", device, s, probe, capture.sample_rate, args.timebase, (
             f"sweep: {args.sweep}, triggered: {'yes' if capture.triggered else 'NO'}, "
             f"peak detect: {'on, samples alternate maximum and minimum' if s.peak_detect else 'off'}",
-            f"trigger: CH{args.trigger_source} {args.slope} at {args.trigger_level:g} V "
+            (f"trigger: CH{args.trigger_source} {args.pulse_polarity} pulse width {args.pulse_condition} "
+             f"{args.pulse_width:g} s at {args.trigger_level:g} V " if s.pulse_width_ns else
+             f"trigger: CH{args.trigger_source} {args.slope} at {args.trigger_level:g} V ") +
             f"(code {s.trigger_level}), position {s.trigger_position}% (t=0 at sample {trigger_index})"))
         f.write("time_s," + ",".join(f"ch{ch + 1}_v" for ch in channels) + "\n")
         scale = {ch: protocol.volts_per_code(s.vdiv[ch], probe[ch]) for ch in channels}
@@ -117,6 +124,7 @@ def write_csv(path: Path, device: Hantek6254, s: protocol.Settings, probe: list,
 def cmd_roll(args) -> None:
     args.sweep, args.position, args.trigger_source, args.trigger_level, args.slope = "auto", 50, 1, 0.0, "rising"
     args.depth, args.peak_detect = protocol.DEFAULT_DEPTH, False
+    args.pulse_width, args.pulse_condition, args.pulse_polarity = 0.0, "gt", "positive"
     s, probe = build_settings(args)
     s.roll = True
     path = Path(args.output)
@@ -211,6 +219,11 @@ def main() -> None:
     cap.add_argument("--depth", type=int, default=protocol.DEFAULT_DEPTH,
                      help="samples per channel, multiple of 512: up to 65024 with 1 channel, "
                           "32256 with 2, 15872 with 3 or 4")
+    cap.add_argument("--pulse-width", type=float, default=0.0,
+                     help="seconds; triggers on pulse width instead of an edge (8 ns resolution)")
+    cap.add_argument("--pulse-condition", default="gt", choices=protocol.PULSE_CONDITIONS,
+                     help="eq (within 5%%), ne, gt or lt the width")
+    cap.add_argument("--pulse-polarity", default="positive", choices=["positive", "negative"])
     cap.add_argument("--peak-detect", action="store_true",
                      help="let the FPGA keep the extremes between samples (vendor Windows option)")
     cap.add_argument("--count", type=int, default=1, help="number of captures in normal/auto sweep")

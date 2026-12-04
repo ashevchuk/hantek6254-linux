@@ -167,7 +167,12 @@ class Hantek6254:
             self._command(protocol.cmd_channel_offset(self.cal_offsets, s, ch, mode))
         self._command(protocol.cmd_gain_calibration(self.cal_gains, s))
         self._command(protocol.cmd_trigger_level(s.trigger_level))
-        self._command(protocol.cmd_trigger_edge(s.slope))
+        if s.pulse_width_ns:
+            # Byte 3 is 1 for a positive pulse (Scope.exe passes polarity == 0).
+            self._command(protocol.cmd_trigger_mode(protocol.TRIGGER_PULSE, int(s.pulse_positive)))
+            self._command(protocol.cmd_pulse_width(s.pulse_width_ns, s.pulse_condition))
+        else:
+            self._command(protocol.cmd_trigger_edge(s.slope))
         self._command(protocol.cmd_start(s.auto_sweep, s.roll))
         return mode
 

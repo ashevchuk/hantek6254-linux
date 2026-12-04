@@ -66,6 +66,20 @@ Run the tests (no hardware needed):
 cd hantek6254 && python3 -m unittest discover -s tests
 ```
 
+## Pulse-width trigger
+
+`--pulse-width SECONDS --pulse-condition {gt,lt,eq,ne}` triggers on a pulse
+longer than, shorter than, equal to (within 5 %) or different from the
+width, instead of on an edge; `--pulse-polarity negative` measures the low
+pulses. The width has 8 ns resolution. The trigger point (t = 0) is the
+end of the qualifying pulse.
+
+```
+python3 hantek6254.py capture -o long.csv --channels 1 --vdiv 200mV --probe 10 \
+    --zero 32 --trigger-level 1.6 --timebase 50ms --sweep normal \
+    --pulse-width 0.05 --pulse-condition gt
+```
+
 ## Peak detect
 
 `--peak-detect` makes the FPGA keep the extremes between samples, so pulses

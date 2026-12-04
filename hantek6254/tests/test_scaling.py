@@ -89,5 +89,18 @@ class PeakDetectTest(unittest.TestCase):
         self.assertEqual(plain[:2] + plain[3:], peak[:2] + peak[3:])
 
 
+class PulseTriggerTest(unittest.TestCase):
+    def test_width_command_layout(self):
+        cmd = protocol.cmd_pulse_width(100_000_000, protocol.PULSE_CONDITIONS.index("gt"))
+        self.assertEqual(cmd[:2], bytes([0x13, 0]))
+        base, upper, lower = (int.from_bytes(cmd[i:i + 4], "little") for i in (2, 6, 10))
+        self.assertEqual(base, 12_500_000)
+        self.assertEqual((upper, lower), (int(base * 1.05), int(base * 0.95)))
+        self.assertEqual(cmd[14:], bytes([4, 0]))
+
+    def test_trigger_mode_command(self):
+        self.assertEqual(protocol.cmd_trigger_mode(protocol.TRIGGER_PULSE, 1), bytes([0x11, 0, 1, 1, 1, 0]))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -67,6 +67,9 @@ class Settings:
     depth: int = DEFAULT_DEPTH
     roll: bool = False
     peak_detect: bool = False
+    pulse_width_ns: int = 0  # 0 selects the edge trigger
+    pulse_condition: int = 0  # PULSE_CONDITIONS index
+    pulse_positive: bool = True
 
     @property
     def mask(self) -> int:
@@ -570,3 +573,24 @@ def roll_step(state: RollState, pointer: int, mask: int) -> tuple:
     count = available // n - odd
     state.last = write - odd
     return address, count, n
+
+
+PULSE_TICK_NS = 8  # the Windows driver scales the width by 0.125
+PULSE_TOLERANCE = (1.05, 0.95)  # upper and lower bound the driver sends with the width
+TRIGGER_EDGE, TRIGGER_PULSE = 0, 1
+# Codes of nPWCondition as observed on hardware with a GPS PPS pulse.
+PULSE_CONDITIONS = ["eq", "ne", "gt", "lt"]
+PULSE_MAX_NS = 0xFFFFFFFF * PULSE_TICK_NS // 105 * 100  # upper bound must fit 32 bits
+
+
+def cmd_trigger_mode(trigger_type: int, slope_or_polarity: int, coupling: int = 1) -> bytes:
+    """Command 0x11 as dsoHTSetTrigerMode builds it."""
+    return bytes([0x11, 0, trigger_type & 0xFF, slope_or_polarity & 0xFF, coupling & 0xFF, 0])
+
+
+def cmd_pulse_width(width_ns: int, condition: int) -> bytes:
+    """Command 0x13 as dsoHTSetPulseTriger builds it."""
+    base = int(width_ns * (1 / PULSE_TICK_NS))
+    upper = int(base * PULSE_TOLERANCE[0])
+    lower = int(base * PULSE_TOLERANCE[1])
+    return bytes([0x13, 0]) + le(base, 4) + le(upper, 4) + le(lower, 4) + bytes([(condition << 1) & 0xFF, 0])

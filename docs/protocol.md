@@ -153,6 +153,23 @@ The device holds a finished capture until the next start command, so every
 capture after the first needs `03` again; the Windows software sends it
 before each capture.
 
+## Pulse-width trigger
+
+Scope.exe calls `dsoHTSetTrigerMode` with type 1 (pulse) and
+`polarity == 0`, then `dsoHTSetPulseTriger(width, condition)`:
+
+- `11 00 01 <p> <coupling> 00`: byte 3 is 1 for a positive pulse, 0 for a
+  negative one.
+- `13 00 <w:4> <w*1.05:4> <w*0.95:4> <condition << 1> 00`, with w the
+  width in ns times 0.125 (8 ns ticks), each value truncated.
+
+The condition codes and the units come from hardware tests with the PPS
+pulse of a GPS receiver (100 ms high, 900 ms low): 0 equal (within the
++/-5 % window: triggers at 100 ms, not at 90 or 110 ms), 1 not equal,
+2 longer than, 3 shorter than (the boundary falls between 97 and 103 ms
+for the 100 ms pulse and between 880 and 920 ms for the 900 ms one). The
+trigger point is the end of the qualifying pulse.
+
 ## Peak detect
 
 Bit 6 of byte 2 of command `0x12` enables peak detect. The Windows driver
