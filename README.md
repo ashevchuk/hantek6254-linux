@@ -122,6 +122,7 @@ EEPROM up first (see `backup/`).
 | `backup/` | EEPROM dumps of one unit and tools to dump and restore calibration; see `backup/README.md` |
 | `harness/` | JVM harness that runs Hantek's Android SDK against a fake device to record the test vectors; see `harness/README.md` |
 | `firmware/` | the FX2 firmware extracted from the EEPROM, and what each on-board firmware is; see `firmware/README.md` |
+| `driver-tests/` | tests of the libsigrok driver's command encoding against the SDK vectors; see `driver-tests/README.md` |
 | `tools/` | analysis tools: FX2 firmware extraction, usbmon trace decoding, Ghidra scripts; see `tools/README.md` |
 | `docs/reverse-engineering.md` | where each part of the protocol comes from and how it was checked |
 | `docs/protocol.md` | USB protocol as implemented, with known vendor quirks |

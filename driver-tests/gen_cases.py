@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Convert the SDK vectors into a plain text case file for the C driver test.
+
+Lines:
+  O <577 x uint16>      offset table as the driver uses it (sanitized)
+  G <289 x uint16>      gain table, decoded like the Android SDK (the vectors' mode)
+  V <name> <mask> <vdiv x4> <coupling x4> <level x4> <timebase> <auto> <slope>
+    <source> <trigger level> <position> <depth> <fpga> <pcb>
+  C <hex>               expected configure command, in order
+  P <pointer> <addr>    capture pointer reply value and expected read start address
+  R <raw> <code>        raw ADC byte and expected screen code (once, all 256)
+"""
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "hantek6254"))
+sys.path.insert(0, str(ROOT / "hantek6254" / "tests"))
+
+import protocol  # noqa: E402
+from device import Hantek6254  # noqa: E402
+from replay import ReplayTransport, load_vector, transfers  # noqa: E402
+from test_configure import settings_from_args, vector_names  # noqa: E402
+
+
+def main():
+    out = []
+    first = True
+    for name in vector_names():
+        vector = load_vector(name)
+        if vector["args"].get("roll") == "1":
+            continue
+        device = Hantek6254(ReplayTransport(transfers(vector, "open")), pause=lambda ms: None,
+                            full_gain_calibration=False)
+        device.open()
+        if first:
+            out.append("O " + " ".join(str(v) for v in device.cal_offsets))
+            out.append("G " + " ".join(str(v) for v in device.cal_gains))
+            out += [f"R {raw} {protocol.code_from_raw(raw)}" for raw in range(256)]
+            first = False
+        s = settings_from_args(vector["args"])
+        out.append(" ".join(str(x) for x in [
+            "V", name, s.mask, *s.vdiv, *s.coupling, *s.level, s.timebase, int(s.auto_sweep), s.slope,
+            s.trigger_source, s.trigger_level, s.trigger_position, s.depth, device.fpga, device.pcb]))
+        for r in transfers(vector, "configure"):
+            if r["op"] == "bulk_out":
+                out.append("C " + r["data"])
+        capture = transfers(vector, "capture")
+        pointer_reply = next((bytes.fromhex(r["data"]) for r in capture
+                              if r["op"] == "bulk_in" and r["after_cmd"] == 0x0D), None)
+        read_address = next((bytes.fromhex(r["data"]) for r in capture
+                             if r["op"] == "bulk_out" and r["after_cmd"] == 0x0E), None)
+        if pointer_reply is not None and read_address is not None:
+            pointer = protocol.parse_pointer(pointer_reply)
+            out.append(f"P {pointer} {read_address[2] | read_address[3] << 8}")
+    sys.stdout.write("\n".join(out) + "\n")
+
+
+if __name__ == "__main__":
+    main()
