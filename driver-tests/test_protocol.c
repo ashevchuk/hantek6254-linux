@@ -47,7 +47,11 @@ int main(int argc, char **argv)
 	struct h6xx4_settings s;
 	struct h6xx4_cmd cmds[H6XX4_MAX_CMDS];
 	char name[128], hex[2 * H6XX4_MAX_CMD_LEN + 1];
-	unsigned int v[24];
+	unsigned int v[24], roll = 0;
+	struct h6xx4_roll_state roll_state;
+	uint32_t roll_addr, roll_count, roll_total = 0;
+	long long roll_pointer, want_addr, want_last, want_total;
+	gboolean planned;
 	unsigned int fpga = 0, pcb = 0, addr;
 	long long pointer;
 	int n = 0, idx = 0, i, vectors = 0, failures = 0, failed_vector = 0;
@@ -80,10 +84,10 @@ int main(int argc, char **argv)
 				printf("%s: %d commands built, %d expected\n", name, n, idx);
 				failures++;
 			}
-			sscanf(line + 2, "%127s %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u",
+			sscanf(line + 2, "%127s %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u",
 				name, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8],
 				&v[9], &v[10], &v[11], &v[12], &v[13], &v[14], &v[15], &v[16], &v[17],
-				&v[18], &v[19], &fpga, &pcb);
+				&v[18], &v[19], &fpga, &pcb, &roll);
 			memset(&s, 0, sizeof(s));
 			s.mask = v[0];
 			for (i = 0; i < 4; i++) {
@@ -98,6 +102,9 @@ int main(int argc, char **argv)
 			s.trigger_level = v[17];
 			s.trigger_position = v[18];
 			s.depth = v[19];
+			s.roll = roll;
+			memset(&roll_state, 0, sizeof(roll_state));
+			roll_total = 0;
 			n = h6xx4_build_configure(&s, &cal, fpga, pcb, cmds);
 			idx = 0;
 			failed_vector = 0;
@@ -119,6 +126,22 @@ int main(int argc, char **argv)
 				failed_vector = 1;
 			}
 			idx++;
+			break;
+		case 'S':
+			sscanf(line + 2, "%lld %lld %lld %lld", &roll_pointer, &want_addr,
+				&want_last, &want_total);
+			planned = h6xx4_roll_step(&roll_state, roll_pointer, s.mask,
+				&roll_addr, &roll_count);
+			if (planned)
+				roll_total += roll_count;
+			if ((planned ? (long long)roll_addr : -1) != want_addr
+					|| roll_state.last != want_last || roll_total != want_total) {
+				printf("%s: roll read at pointer %lld gives address %lld, last %u, total %u;"
+					" expected %lld, %lld, %lld\n", name, roll_pointer,
+					planned ? (long long)roll_addr : -1, roll_state.last, roll_total,
+					want_addr, want_last, want_total);
+				failures++;
+			}
 			break;
 		case 'P':
 			sscanf(line + 2, "%lld %u", &pointer, &addr);

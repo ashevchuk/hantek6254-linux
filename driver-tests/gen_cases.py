@@ -8,6 +8,9 @@ Lines:
     <source> <trigger level> <position> <depth> <fpga> <pcb>
   C <hex>               expected configure command, in order
   P <pointer> <addr>    capture pointer reply value and expected read start address
+  S <pointer> <addr> <last> <total>  roll read: pointer, read address (-1: no
+                        read), SDK read position after it, samples read so far
+  (the V line ends with the roll flag)
   R <raw> <code>        raw ADC byte and expected screen code (once, all 256)
 """
 
@@ -24,13 +27,25 @@ from replay import ReplayTransport, load_vector, transfers  # noqa: E402
 from test_configure import settings_from_args, vector_names  # noqa: E402
 
 
+def roll_lines(vector):
+    from test_roll import roll_reads
+    lines = []
+    for traffic, sdk in roll_reads(vector):
+        reply = next(bytes.fromhex(r["data"]) for r in traffic
+                     if r["op"] == "bulk_in" and r["after_cmd"] == 0x0D)
+        address = next((bytes.fromhex(r["data"]) for r in traffic
+                        if r["op"] == "bulk_out" and r["after_cmd"] == 0x0E), None)
+        addr = address[2] | address[3] << 8 if address else -1
+        lines.append(f"S {protocol.parse_pointer(reply)} {addr} {sdk['last']} {sdk['count']}")
+    return lines
+
+
 def main():
     out = []
     first = True
     for name in vector_names():
         vector = load_vector(name)
-        if vector["args"].get("roll") == "1":
-            continue
+        roll = vector["args"].get("roll") == "1"
         device = Hantek6254(ReplayTransport(transfers(vector, "open")), pause=lambda ms: None,
                             full_gain_calibration=False)
         device.open()
@@ -42,10 +57,14 @@ def main():
         s = settings_from_args(vector["args"])
         out.append(" ".join(str(x) for x in [
             "V", name, s.mask, *s.vdiv, *s.coupling, *s.level, s.timebase, int(s.auto_sweep), s.slope,
-            s.trigger_source, s.trigger_level, s.trigger_position, s.depth, device.fpga, device.pcb]))
+            s.trigger_source, s.trigger_level, s.trigger_position, s.depth, device.fpga, device.pcb,
+            int(roll)]))
         for r in transfers(vector, "configure"):
             if r["op"] == "bulk_out":
                 out.append("C " + r["data"])
+        if roll:
+            out += roll_lines(vector)
+            continue
         capture = transfers(vector, "capture")
         pointer_reply = next((bytes.fromhex(r["data"]) for r in capture
                               if r["op"] == "bulk_in" and r["after_cmd"] == 0x0D), None)
