@@ -170,6 +170,14 @@ pulse of a GPS receiver (100 ms high, 900 ms low): 0 equal (within the
 for the 100 ms pulse and between 880 and 920 ms for the 900 ms one). The
 trigger point is the end of the qualifying pulse.
 
+## Scan mode (not implemented)
+
+The Windows driver's `dsoHTGetScanData` (100 and 200 ms/div) computes the
+record start once and then reads the same record piece by piece, through
+the roll reader with a cap at the record length, so the display fills
+while the capture runs. The device is in normal auto acquisition; the
+final record equals a normal capture, so this tool does not implement it.
+
 ## Force trigger
 
 There is none over USB. `dsoHTForceTrigger` in `HTHardDll.dll` only returns

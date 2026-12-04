@@ -70,3 +70,14 @@ Deep memory first: it changes the capture path every other feature uses.
 
 Order of the remaining features, the CLI options for them, the structure
 of the Windows-trace tests.
+
+## Outcome
+
+- Deep memory: up to 65024 / 32256 / 15872 samples per channel with 1 / 2 /
+  3-4 channels.
+- Roll mode, peak detect and the pulse-width trigger: implemented and
+  verified on hardware.
+- Force trigger: absent over USB in the vendor driver; auto sweep covers it.
+- Scan mode: a display mode over normal acquisition; not implemented.
+- Peak-detect pair order: set by the hardware phase; the Windows address
+  rounding does not change it.
