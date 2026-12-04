@@ -18,11 +18,13 @@ data-factory-2016/       factory state, dumped before that self-calibration
 raw/
   24lc64.bin             8 KB    whole EEPROM, read with a programmer (factory state)
   24lc64-current.bin     8 KB    whole EEPROM, saved by Hantek's Windows software (current state)
+  mx25l4006e.bin         512 KB  SPI flash with the FPGA bitstream, read over USB
   SHA256SUMS
 tools/
   hantek_usb.py                  vendor control transfers through usbfs
   dump_eeprom.py                 read all blocks (IN requests only)
   restore_calibration.py         compare and restore the offset table
+  dump_flash.py                  read the SPI flash over USB (request 0xF1 IN only)
 ```
 
 The two `data` sets differ only in 72 values of `calibration_1600.bin` (the
@@ -131,10 +133,29 @@ A clip on the soldered chip shares the I2C bus with the FX2, which reads
 the EEPROM as bus master at power-up and can corrupt the transfer; a
 desoldered chip is safer.
 
-The SPI flash with the FPGA bitstream (Macronix MX25L4006E) is not in this
-backup: reads through a SOP8 adapter on the TL866II Plus disagreed in
-25-40% of the bytes, with single-bit shifts that point to clock glitches
-at the adapter.
+`raw/mx25l4006e.bin` is the SPI flash (Macronix MX25L4006E) with the FPGA
+bitstream (sync word `AA 99 55 66` at 0x10, data up to 0x70A13, then
+0xFF). It was read over USB with `tools/dump_flash.py`, which sends the
+request Hantek's `dsoReadFlash` uses (`0xF1` IN, 8192 x 64 bytes). The FX2
+handler issues Write Enable and Read to the flash for each chunk; there is
+no erase or program command on that path. The flash address lives in FX2
+RAM, starts at 0 after power-up and advances with each read, so the dump
+must be the first thing after powering the scope on; afterwards the FX2
+keeps driving the SPI lines, so power-cycle the scope. Two dumps with a
+power cycle between them were identical, and every 4 KB block on which at
+least three earlier programmer reads agreed (66 blocks) matches byte for
+byte. Those programmer reads, through a SOP8 adapter on a TL866II Plus,
+were otherwise unusable (25-40 % of bytes differed between reads, from
+clock glitches at the adapter).
+
+The FX2 firmware handles vendor requests `A2 B3 E0 E3 E4 F0 F1 B2` only
+(from its dispatch code); `F0` writes the flash and is never sent by
+these tools.
+
+A second 6254BD (serial 64D03491, made 2018-11-19, dumped by another
+person in 2019) has an FX2 firmware area identical to this unit's
+(64D00335, 2016-06-12), the same PCB version V1.06 and the same id date,
+so the firmware in the raw images is not unit-specific.
 
 ## Hardware (from the sigrok wiki and the board)
 
