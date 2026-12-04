@@ -17,6 +17,7 @@ data-factory-2016/       factory state, dumped before that self-calibration
   SHA256SUMS
 raw/
   24lc64.bin             8 KB    whole EEPROM, read with a programmer (factory state)
+  24lc64-current.bin     8 KB    whole EEPROM, saved by Hantek's Windows software (current state)
   SHA256SUMS
 tools/
   hantek_usb.py                  vendor control transfers through usbfs
@@ -96,12 +97,17 @@ corrupted image were tested.
 
 Pass `data-factory-2016` instead of `data` to go back to the factory table.
 
-## Raw image
+## Raw images
 
 `raw/24lc64.bin` is the whole 24LC64, read three times with a TL866II Plus
 (`minipro -p 24LC64 -r`) from the desoldered chip; the reads were
 identical. It holds the factory offset table, since it was taken before
 the self-calibration.
+
+`raw/24lc64-current.bin` is the backup Hantek's Windows software 2.2.7
+writes to `Backup/<serial>.iic` over USB. Its firmware area is identical to
+`24lc64.bin`, and its calibration blocks equal `data/`: it is the whole chip
+in its current state.
 
 - `0x0000-0x13FD`: FX2 firmware in `0xC2` boot format (VID:PID
   `04b5:6cde`); the FX2 loads it from the EEPROM at power-up. This is
@@ -116,9 +122,10 @@ minipro -p 24LC64 -w raw/24lc64.bin
 minipro -p 24LC64 -r check.bin && cmp check.bin raw/24lc64.bin
 ```
 
-That brings back the factory offset table; restore the current one
-afterwards with `restore_calibration.py data --write`. This write path has
-not been exercised either.
+Writing `raw/24lc64-current.bin` instead restores the current state in one
+step. Writing `24lc64.bin` brings back the factory offset table; restore
+the current one afterwards with `restore_calibration.py data --write`.
+This write path has not been exercised either.
 
 A clip on the soldered chip shares the I2C bus with the FX2, which reads
 the EEPROM as bus master at power-up and can corrupt the transfer; a
