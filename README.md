@@ -2,7 +2,9 @@
 
 Linux support for the Hantek 6254BD USB oscilloscope (USB `04b5:6cde`,
 "DSO Device"): a command-line capture utility that writes waveforms to CSV,
-plus a backup and restore kit for the device's EEPROM.
+a libsigrok driver (`hantek-6xx4`, for sigrok-cli and PulseView, in
+development), and a backup and restore kit for the device's EEPROM and
+flash.
 
 Hantek ships software for Windows and Android only; sigrok lists the
 6254BD as "planned". The protocol here is ported from Hantek's own Android
@@ -11,9 +13,15 @@ verified on hardware.
 
 Status: captures work on all four channels in every ADC mode (1 channel up
 to 1 GSa/s, 2 channels up to 500 MSa/s, 3-4 channels up to 250 MSa/s) with
-edge triggering, pre-trigger position and auto/normal/single sweep. Tested
-on one unit (FPGA version 0xD001, PCB V1.06). The signal generator of the
-"D" model is not supported.
+edge and pulse-width triggering, pre-trigger position, auto/normal/single
+sweep, records up to 65024 samples per channel, roll mode and peak detect.
+Tested on one unit (FPGA version 0xD001, PCB V1.06). The signal generator
+of the "D" model is not supported.
+
+**Set the input range of every enabled channel to suit its signal.** A
+channel driven far beyond its range is reported to corrupt the data of the
+other channels, an effect of the analog front end; see "Input ranges"
+below.
 
 ## Requirements
 
@@ -66,6 +74,18 @@ Run the tests (no hardware needed):
 cd hantek6254 && python3 -m unittest discover -s tests
 ```
 
+## Input ranges
+
+Choose `--vdiv` (and `--probe`) per channel so that each signal stays on
+screen. Overdriving one channel far beyond its range is reported to corrupt
+the samples of the other channels; the cause is in the analog front end,
+not in the protocol, so no software setting avoids it.
+
+This project's own check did not reproduce it at moderate overdrive: with
+0.2 V at the input of CH4 at 5 mV/div and 2 mV/div (about 40 and 100 times
+its range, clipped at the screen edge), the levels and edges of a signal on
+CH1 stayed unchanged. Larger input voltages were not tested.
+
 ## Pulse-width trigger
 
 `--pulse-width SECONDS --pulse-condition {gt,lt,eq,ne}` triggers on a pulse
@@ -112,6 +132,35 @@ If the zero level is off on all ranges, run the self-calibration of
 Hantek's Windows software with the inputs disconnected; it rewrites the
 offset table in the EEPROM, and this tool picks the new table up. Back the
 EEPROM up first (see `backup/`).
+
+## libsigrok driver
+
+The driver `hantek-6xx4` is developed against libsigrok git master, on the
+branch `hantek-6xx4` of a libsigrok clone, for submission upstream. It
+supports the same acquisition features as the Python tool except the
+pulse-width trigger (libsigrok has no configuration keys for it yet). Its
+command encoding is tested against the recorded SDK traffic by
+`driver-tests/`, and it was checked on hardware with `sigrok-cli`.
+
+| sigrok key | Meaning |
+|---|---|
+| `vdiv`, `coupling`, `probe_factor` | per channel group; without a group, for all channels |
+| `timebase` | 2 ns/div .. 1000 s/div; from 500 ms/div the scope streams (roll mode) |
+| `triggersource`, `triggerslope`, `triggerlevel` | edge trigger; the level is in volts at the probe tip |
+| `horiz_triggerpos` | 0.0 .. 1.0 of the record before the trigger |
+| `continuous` | on: auto sweep, off: normal sweep |
+| `buffersize` | 4096, 8192, 15872, 32256 or 65024 samples per channel |
+| `peakdetection` | peak detect |
+| `limit_frames`, `limit_samples`, `limit_msec` | end of acquisition |
+
+```
+sigrok-cli -d hantek-6xx4 -C CH1 \
+    -c "vdiv=50mV:probe_factor=10:timebase=200us:triggersource=CH1:triggerlevel=1.0" \
+    --frames 1 -O csv -o capture.csv
+```
+
+In roll mode the data packets vary in size; libsigrok's CSV output fails
+on that (an issue of the output module), so use `-O analog` or `-O srzip`.
 
 ## Repository layout
 

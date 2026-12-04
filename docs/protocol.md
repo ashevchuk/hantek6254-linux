@@ -239,3 +239,8 @@ within about 13 ppm (one 2 ms sample over 150 s).
   effect is unknown (not the LED). The tool does not send it.
 - Crosstalk to the neighbouring channel is about 2 codes in the 2-channel
   500 MSa/s mode and at most 1 code otherwise.
+- A channel driven far beyond its input range is reported to corrupt the
+  data of the other channels (analog front end). Not reproduced here with
+  0.2 V at the input of CH4 at 5 and 2 mV/div while CH1 carried a 3.5 V
+  pulse at 200 mV/div with a x10 probe: CH1 levels and edges were unchanged
+  in two captures each. Larger overdrive was not tested.

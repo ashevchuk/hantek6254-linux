@@ -79,3 +79,39 @@ Anti-goals:
 
 Internal structure of `protocol.c`, the acquisition state machine, the
 vector conversion format, the order of hardware tests.
+
+## Outcome (first submission, code complete)
+
+Branch `hantek-6xx4` of libsigrok, five commits: skeleton, base driver,
+record length, roll mode, peak detect. Verified:
+
+- Command encoding: 229 recorded SDK scenarios (209 capture, 20 roll)
+  reproduced byte for byte by `driver-tests/`; deliberate faults are
+  detected.
+- Hardware through `sigrok-cli`: 1 kHz probe-compensation signal at
+  1000.00 Hz with the edge on the trigger sample; three frames in a row;
+  normal and auto sweep; falling slope; 1 GSa/s at 2 ns/div; the GPS PPS on
+  CH1 triggering in 2-, 3- and 4-channel modes; records of 65024, 32256 and
+  15872 samples without seams; roll mode for 150 s with every PPS period
+  exactly 500 samples; peak detect on 1, 2 and 4 channels. The EEPROM was
+  unchanged after every session.
+
+Decisions made during the work:
+
+- `vdiv`, `coupling` and `probe_factor` without a channel group apply to
+  all channels, because `sigrok-cli` cannot combine a channel group with
+  device-wide options in one call. Per-channel setting through the groups
+  is unchanged.
+- Roll mode always sets the auto bit in the start command, as the SDK's
+  roll mode does.
+- `buffersize` offers fixed values; the driver rejects a size above the
+  limit for the enabled channels when the acquisition starts.
+
+Open:
+
+- PulseView test (needs Boost to build PulseView from git).
+- Records of the full buffer (65536/32768/16384) by reading back from the
+  write pointer, as another project does; not yet tried here.
+- libsigrok's CSV output fails on variable-size packets in roll mode.
+- Submission: a fork of libsigrok and a review request.
+
