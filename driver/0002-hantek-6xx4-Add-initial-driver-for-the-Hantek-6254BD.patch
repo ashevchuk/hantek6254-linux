@@ -1,4 +1,4 @@
-From 7af7f997ae064dddcae898dcf754eec8b71fc149 Mon Sep 17 00:00:00 2001
+From e449b7f88d17f2bcdff03b26c475f2a48a56bdcf Mon Sep 17 00:00:00 2001
 From: Andrew Shevchuk <dev.ashevchuk@gmail.com>
 Date: Fri, 4 Dec 2026 22:58:46 +0200
 Subject: [PATCH 2/9] hantek-6xx4: Add initial driver for the Hantek 6254BD.
@@ -15,10 +15,10 @@ frames of 4096 samples per channel, factory offset and gain calibration
 from the EEPROM.
 ---
  configure.ac                        |    2 +-
- src/hardware/hantek-6xx4/api.c      |  422 +++++++++--
- src/hardware/hantek-6xx4/protocol.c | 1003 ++++++++++++++++++++++++++-
+ src/hardware/hantek-6xx4/api.c      |  433 +++++++++--
+ src/hardware/hantek-6xx4/protocol.c | 1056 ++++++++++++++++++++++++++-
  src/hardware/hantek-6xx4/protocol.h |   73 ++
- 4 files changed, 1450 insertions(+), 50 deletions(-)
+ 4 files changed, 1516 insertions(+), 48 deletions(-)
 
 diff --git a/configure.ac b/configure.ac
 index 6b0e418e..27ada1d0 100644
@@ -34,10 +34,10 @@ index 6b0e418e..27ada1d0 100644
  SR_DRIVER([Hantek DSO], [hantek-dso], [libusb])
  SR_DRIVER([HP 3457A], [hp-3457a])
 diff --git a/src/hardware/hantek-6xx4/api.c b/src/hardware/hantek-6xx4/api.c
-index f443374e..949df9de 100644
+index f443374e..a9834493 100644
 --- a/src/hardware/hantek-6xx4/api.c
 +++ b/src/hardware/hantek-6xx4/api.c
-@@ -18,117 +18,453 @@
+@@ -18,117 +18,464 @@
   */
  
  #include <config.h>
@@ -138,6 +138,7 @@ index f443374e..949df9de 100644
 -	(void)options;
 +	struct sr_dev_inst *sdi;
 +	struct sr_config *src;
++	struct sr_usb_dev_inst *usb;
 +	struct libusb_device_descriptor des;
 +	libusb_device **devlist;
 +	GSList *l, *devices, *conn_devices;
@@ -168,7 +169,7 @@ index f443374e..949df9de 100644
 +			continue;
 +		wanted = !conn;
 +		for (l = conn_devices; l; l = l->next) {
-+			struct sr_usb_dev_inst *usb = l->data;
++			usb = l->data;
 +			if (usb->bus == libusb_get_bus_number(devlist[i])
 +					&& usb->address == libusb_get_device_address(devlist[i]))
 +				wanted = TRUE;
@@ -206,7 +207,8 @@ index f443374e..949df9de 100644
 +
 +	if (sr_usb_open(drvc->sr_ctx->libusb_ctx, usb) != SR_OK)
 +		return SR_ERR;
-+	if ((ret = libusb_claim_interface(usb->devhdl, USB_INTERFACE)) < 0) {
++	ret = libusb_claim_interface(usb->devhdl, USB_INTERFACE);
++	if (ret < 0) {
 +		sr_err("Unable to claim interface: %s.", libusb_error_name(ret));
 +		sr_usb_close(usb);
 +		return SR_ERR;
@@ -259,7 +261,8 @@ index f443374e..949df9de 100644
 +	s = &devc->settings;
 +
 +	if (cg) {
-+		if ((ch = cg_index(sdi, cg)) < 0)
++		ch = cg_index(sdi, cg);
++		if (ch < 0)
 +			return SR_ERR_CHANNEL_GROUP;
 +		switch (key) {
 +		case SR_CONF_VDIV:
@@ -346,24 +349,29 @@ index f443374e..949df9de 100644
 +		first = 0;
 +		last = H6XX4_CHANNELS - 1;
 +		if (cg) {
-+			if ((first = last = cg_index(sdi, cg)) < 0)
++			first = cg_index(sdi, cg);
++			if (first < 0)
 +				return SR_ERR_CHANNEL_GROUP;
++			last = first;
 +		}
 +		switch (key) {
 +		case SR_CONF_VDIV:
-+			if ((idx = std_u64_tuple_idx(data, ARRAY_AND_SIZE(h6xx4_vdivs))) < 0)
++			idx = std_u64_tuple_idx(data, ARRAY_AND_SIZE(h6xx4_vdivs));
++			if (idx < 0)
 +				return SR_ERR_ARG;
 +			for (ch = first; ch <= last; ch++)
 +				s->vdiv[ch] = idx;
 +			break;
 +		case SR_CONF_COUPLING:
-+			if ((idx = std_str_idx(data, ARRAY_AND_SIZE(coupling_options))) < 0)
++			idx = std_str_idx(data, ARRAY_AND_SIZE(coupling_options));
++			if (idx < 0)
 +				return SR_ERR_ARG;
 +			for (ch = first; ch <= last; ch++)
 +				s->coupling[ch] = idx;
 +			break;
 +		case SR_CONF_PROBE_FACTOR:
-+			if ((idx = std_u64_idx(data, ARRAY_AND_SIZE(probe_factors))) < 0)
++			idx = std_u64_idx(data, ARRAY_AND_SIZE(probe_factors));
++			if (idx < 0)
 +				return SR_ERR_ARG;
 +			for (ch = first; ch <= last; ch++)
 +				devc->probe_factor[ch] = probe_factors[idx];
@@ -381,17 +389,20 @@ index f443374e..949df9de 100644
 +		devc->limit_frames = g_variant_get_uint64(data);
 +		break;
 +	case SR_CONF_TIMEBASE:
-+		if ((idx = std_u64_tuple_idx(data, ARRAY_AND_SIZE(h6xx4_timebases))) < 0)
++		idx = std_u64_tuple_idx(data, ARRAY_AND_SIZE(h6xx4_timebases));
++		if (idx < 0)
 +			return SR_ERR_ARG;
 +		s->timebase = idx;
 +		break;
 +	case SR_CONF_TRIGGER_SOURCE:
-+		if ((idx = std_str_idx(data, ARRAY_AND_SIZE(channel_names))) < 0)
++		idx = std_str_idx(data, ARRAY_AND_SIZE(channel_names));
++		if (idx < 0)
 +			return SR_ERR_ARG;
 +		s->trigger_source = idx;
 +		break;
 +	case SR_CONF_TRIGGER_SLOPE:
-+		if ((idx = std_str_idx(data, ARRAY_AND_SIZE(trigger_slopes))) < 0)
++		idx = std_str_idx(data, ARRAY_AND_SIZE(trigger_slopes));
++		if (idx < 0)
 +			return SR_ERR_ARG;
 +		s->slope = idx;
 +		break;
@@ -535,10 +546,10 @@ index f443374e..949df9de 100644
  	return SR_OK;
  }
 diff --git a/src/hardware/hantek-6xx4/protocol.c b/src/hardware/hantek-6xx4/protocol.c
-index 34066e2a..725b3329 100644
+index 34066e2a..f10922e4 100644
 --- a/src/hardware/hantek-6xx4/protocol.c
 +++ b/src/hardware/hantek-6xx4/protocol.c
-@@ -17,27 +17,1018 @@
+@@ -17,27 +17,1075 @@
   * along with this program.  If not, see <http://www.gnu.org/licenses/>.
   */
  
@@ -566,9 +577,27 @@ index 34066e2a..725b3329 100644
 +#define ADC_RAW_SPAN		200
 +#define CODES_PER_DIV		31.0f	/* the SDK divides by 31, not 32 */
 +#define ADDRESS_WRAP		65536
++#define CAL_OFFSET_CH_STRIDE	144	/* offset words per channel */
++#define CAL_OFFSET_ROW_LEN	12	/* offset words per V/div row */
++#define CAL_GAIN_CH_STRIDE	72	/* gain words per channel */
++#define CAL_GAIN_ROW_LEN	6	/* gain words per V/div class */
 +#define PAUSE_ADC_SETUP_MS	3
 +#define PAUSE_FRONTEND_MS	4
 +#define PAUSE_FRONTEND_SETTLE_MS 50
++#define ADC_SETUP_CMDS		5
++
++/* HMCAD1511 ADC registers and field values, named as in its datasheet. */
++#define HMCAD_REG_POWER		0x0f
++#define HMCAD_REG_CGAIN4	0x2a
++#define HMCAD_REG_CGAIN2_1	0x2b
++#define HMCAD_REG_CHANNEL_NUM	0x31
++#define HMCAD_REG_INP_SEL_ADC12	0x3a
++#define HMCAD_REG_INP_SEL_ADC34	0x3b
++#define HMCAD_POWER_ON		0x0000
++#define HMCAD_INP_SEL_IP1	0x02
++#define HMCAD_CLK_DIVIDE_1	0
++#define HMCAD_CLK_DIVIDE_2	1
++#define HMCAD_CLK_DIVIDE_4	2
 +
 +SR_PRIV const uint64_t h6xx4_vdivs[H6XX4_NUM_VDIVS][2] = {
 +	{ 2, 1000 }, { 5, 1000 }, { 10, 1000 }, { 20, 1000 },
@@ -602,7 +631,7 @@ index 34066e2a..725b3329 100644
 +	500000000,
 +};
 +
-+static int16_t java_short(int64_t v)
++static int16_t wrap_int16(int64_t v)
 +{
 +	return (int16_t)(uint16_t)(v & 0xffff);
 +}
@@ -713,8 +742,8 @@ index 34066e2a..725b3329 100644
 +	if (cal[H6XX4_CAL_OFFSET_LEN - 1] == CAL_OFFSET_VALID)
 +		return;
 +	for (i = 0; i < H6XX4_CAL_OFFSET_LEN - 1; i++) {
-+		row = (i % 144) / 12;
-+		col = (i % 144) % 12;
++		row = (i % CAL_OFFSET_CH_STRIDE) / CAL_OFFSET_ROW_LEN;
++		col = (i % CAL_OFFSET_CH_STRIDE) % CAL_OFFSET_ROW_LEN;
 +		if (row == 5 || row == 8 || row == 11)
 +			cal[i] = col < (int)G_N_ELEMENTS(defaults) ? defaults[col] : 0;
 +	}
@@ -726,7 +755,7 @@ index 34066e2a..725b3329 100644
 +
 +	for (i = 0; i < H6XX4_CAL_GAIN_LEN - 1; i++) {
 +		if (cal[H6XX4_CAL_GAIN_LEN - 1] != CAL_GAIN_VALID
-+				|| abs(java_short(cal[i]) - CAL_GAIN_UNITY) > CAL_GAIN_MAX_DEVIATION)
++				|| abs(wrap_int16(cal[i]) - CAL_GAIN_UNITY) > CAL_GAIN_MAX_DEVIATION)
 +			cal[i] = CAL_GAIN_UNITY;
 +	}
 +}
@@ -806,86 +835,86 @@ index 34066e2a..725b3329 100644
 +	c->len = 14;
 +}
 +
++/* The board wires CH1..CH4 to the ADC inputs IP4..IP1. */
++static uint16_t adc_input(int ch)
++{
++	return HMCAD_INP_SEL_IP1 << (H6XX4_CHANNELS - 1 - ch);
++}
++
++/* The same input for both ADC cores of a pair (low and high byte). */
++static uint16_t adc_pair_input(int ch)
++{
++	return adc_input(ch) * 0x0101;
++}
++
++static void add_adc_write(struct h6xx4_cmd *cmds, int *n, int pause_ms,
++		uint8_t reg, uint16_t value)
++{
++	cmd_bytes(add_cmd(cmds, n, pause_ms), (const uint8_t[]){ 0x08, 0, 0,
++		value & 0xff, value >> 8, reg, 0x04, 0 }, 8);
++}
++
 +static void add_adc_setup(struct h6xx4_cmd *cmds, int *n,
 +		const struct h6xx4_settings *s)
 +{
-+	uint8_t codes[H6XX4_CHANNELS];
-+	uint32_t j, j2, j3, j4;
-+	int i, count, mode, ch, first, last;
-+	struct h6xx4_cmd *c;
++	/*
++	 * Dual mode with one enabled channel: the core pairs ADC1/2 and
++	 * ADC3/4 sample these channels, the enabled one and a neighbour.
++	 */
++	static const int single_channel_pairs[H6XX4_CHANNELS][2] = {
++		{ 0, 1 }, { 2, 1 }, { 2, 3 }, { 0, 3 },
++	};
++	uint8_t gain[H6XX4_CHANNELS];
++	uint16_t inp_sel_12, inp_sel_34, gain_value;
++	uint8_t gain_reg;
++	int i, mode, clk_divide, ch, pair_a, pair_b, gain_b;
 +
-+	for (i = 0; i < H6XX4_CHANNELS; i++)
-+		codes[i] = s->vdiv[i] < H6XX4_NUM_VDIVS ? gain_codes[s->vdiv[i]] : 0;
-+	count = popcount4(s->mask);
-+	j = j2 = 0;
-+	if (count >= 3 || s->timebase > TIMEBASE_500NS) {
-+		mode = 4;
-+		j3 = 516;
-+		j = 2064;
-+		j2 = 516;
-+		j4 = (codes[3] & 15) << 12 | (codes[2] & 15) << 8
-+			| (codes[1] & 15) << 4 | (codes[0] & 15);
-+	} else if (count == 1) {
-+		ch = last_channel(s->mask);
-+		j4 = (codes[ch] & 15) * 0x1111;
-+		if (s->timebase == TIMEBASE_500NS) {
-+			mode = 2;
-+			j3 = 258;
-+			switch (s->mask) {
-+			case 1: j = 4112; j2 = 2056; break;
-+			case 2: j = 1028; j2 = 2056; break;
-+			case 4: j = 1028; j2 = 514; break;
-+			case 8: j = 4112; j2 = 514; break;
-+			}
-+		} else {
-+			mode = 1;
-+			j3 = 1;
-+			switch (s->mask) {
-+			case 1: j = 4112; break;
-+			case 2: j = 2056; break;
-+			case 4: j = 1028; break;
-+			case 8: j = 514; break;
-+			}
-+			j2 = j;
-+		}
-+	} else if (count == 2) {
-+		mode = 2;
-+		j3 = 258;
-+		first = first_channel(s->mask);
-+		last = last_channel(s->mask);
-+		j4 = (codes[last] & 15) << 12 | (codes[last] & 15) << 8
-+			| (codes[first] & 15) << 4 | (codes[first] & 15);
-+		switch (s->mask) {
-+		case 3: j = 4112; j2 = 2056; break;
-+		case 5: j = 4112; j2 = 1028; break;
-+		case 6: j = 2056; j2 = 1028; break;
-+		case 9: j = 4112; j2 = 514; break;
-+		case 10: j = 2056; j2 = 514; break;
-+		case 12: j = 1028; j2 = 514; break;
-+		}
-+	} else {
++	mode = h6xx4_sampling_mode(s->mask, s->timebase);
++	if (!mode)
 +		return;
++	for (i = 0; i < H6XX4_CHANNELS; i++)
++		gain[i] = s->vdiv[i] < H6XX4_NUM_VDIVS ? gain_codes[s->vdiv[i]] : 0;
++	ch = first_channel(s->mask);
++
++	if (mode == 4) {
++		inp_sel_12 = adc_input(0) | adc_input(1) << 8;
++		inp_sel_34 = adc_input(2) | adc_input(3) << 8;
++		clk_divide = HMCAD_CLK_DIVIDE_4;
++		gain_reg = HMCAD_REG_CGAIN4;
++		gain_value = gain[0] | gain[1] << 4 | gain[2] << 8 | gain[3] << 12;
++	} else {
++		gain_b = gain[ch];
++		if (mode == 1) {
++			pair_a = ch;
++			pair_b = ch;
++		} else if (popcount4(s->mask) == 1) {
++			pair_a = single_channel_pairs[ch][0];
++			pair_b = single_channel_pairs[ch][1];
++		} else {
++			pair_a = ch;
++			pair_b = last_channel(s->mask);
++			gain_b = gain[pair_b];
++		}
++		inp_sel_12 = adc_pair_input(pair_a);
++		inp_sel_34 = adc_pair_input(pair_b);
++		clk_divide = mode == 2 ? HMCAD_CLK_DIVIDE_2 : HMCAD_CLK_DIVIDE_1;
++		gain_reg = HMCAD_REG_CGAIN2_1;
++		/* Fields cgain2_ch1, cgain2_ch2, cgain1_ch1. */
++		gain_value = gain[ch] | gain_b << 4 | gain[ch] << 8;
 +	}
 +
-+	c = add_cmd(cmds, n, 0);
-+	cmd_bytes(c, (const uint8_t[]){ 0x08, 0, 0, j & 0xff, (j >> 8) & 0xff, 0x3a, 0x04, 0 }, 8);
-+	c = add_cmd(cmds, n, PAUSE_ADC_SETUP_MS);
-+	cmd_bytes(c, (const uint8_t[]){ 0x08, 0, 0, j2 & 0xff, (j2 >> 8) & 0xff, 0x3b, 0x04, 0 }, 8);
-+	c = add_cmd(cmds, n, PAUSE_ADC_SETUP_MS);
-+	cmd_bytes(c, (const uint8_t[]){ 0x08, 0, 0, 0, 0, 0x0f, 0x04, 0 }, 8);
-+	c = add_cmd(cmds, n, PAUSE_ADC_SETUP_MS);
-+	cmd_bytes(c, (const uint8_t[]){ 0x08, 0, 0, j3 & 0xff, (j3 >> 8) & 0xff, 0x31, 0x04, 0 }, 8);
-+	c = add_cmd(cmds, n, PAUSE_ADC_SETUP_MS);
-+	if (mode == 4)
-+		cmd_bytes(c, (const uint8_t[]){ 0x08, 0, 0, j4 & 0xff, (j4 >> 8) & 0xff, 0x2a, 0x04, 0 }, 8);
-+	else
-+		cmd_bytes(c, (const uint8_t[]){ 0x08, 0, 0,
-+			((j4 & 15) | ((j4 >> 8) & 240)) & 0xff, j4 & 15, 0x2b, 0x04, 0 }, 8);
++	add_adc_write(cmds, n, 0, HMCAD_REG_INP_SEL_ADC12, inp_sel_12);
++	add_adc_write(cmds, n, PAUSE_ADC_SETUP_MS, HMCAD_REG_INP_SEL_ADC34, inp_sel_34);
++	add_adc_write(cmds, n, PAUSE_ADC_SETUP_MS, HMCAD_REG_POWER, HMCAD_POWER_ON);
++	add_adc_write(cmds, n, PAUSE_ADC_SETUP_MS, HMCAD_REG_CHANNEL_NUM,
++		mode | clk_divide << 8);
++	add_adc_write(cmds, n, PAUSE_ADC_SETUP_MS, gain_reg, gain_value);
 +}
 +
 +static void cmd_channel_select(struct h6xx4_cmd *c, const struct h6xx4_settings *s, int mode)
 +{
-+	int count, i7, i8, source_disabled, source_slot;
++	int count, last_full_rate_tb, rate_halvings, max_halvings;
++	int source_disabled, source_slot;
 +	unsigned int tb;
 +	uint8_t mask, src, byte2;
 +
@@ -893,18 +922,25 @@ index 34066e2a..725b3329 100644
 +	tb = s->timebase;
 +	src = s->trigger_source;
 +	count = popcount4(mask);
++	/*
++	 * How often the sample rate is halved below the maximum for the
++	 * channel count, capped per count. Its meaning inside the FPGA is
++	 * not known.
++	 */
 +	if (count == 1) {
-+		i7 = tb <= 6 ? 0 : tb == 7 ? 1 : tb == 8 ? 2 : 3;
-+		i8 = 3 - i7;
++		last_full_rate_tb = TIMEBASE_500NS - 1;
++		max_halvings = 3;
 +	} else if (count == 2) {
-+		i7 = tb <= 7 ? 0 : tb == 8 ? 1 : 2;
-+		i8 = 2 - i7;
++		last_full_rate_tb = TIMEBASE_500NS;
++		max_halvings = 2;
 +	} else if (count >= 3) {
-+		i7 = tb <= 8 ? 0 : 1;
-+		i8 = 1 - i7;
++		last_full_rate_tb = TIMEBASE_500NS + 1;
++		max_halvings = 1;
 +	} else {
-+		i7 = i8 = 0;
++		last_full_rate_tb = 0;
++		max_halvings = 0;
 +	}
++	rate_halvings = CLAMP((int)tb - last_full_rate_tb, 0, max_halvings);
 +	source_disabled = (mask >> src) & 1 ? 0 : 1;
 +	if (mode == 1)
 +		source_slot = 0;
@@ -916,8 +952,8 @@ index 34066e2a..725b3329 100644
 +		source_slot = src;
 +	else
 +		source_slot = 0;
-+	byte2 = 63 & (((mask & 15) << 2) | (i7 & 3));
-+	cmd_bytes(c, (const uint8_t[]){ 0x12, 0, byte2, 0, i8 & 3,
++	byte2 = 63 & (((mask & 15) << 2) | (rate_halvings & 3));
++	cmd_bytes(c, (const uint8_t[]){ 0x12, 0, byte2, 0, (max_halvings - rate_halvings) & 3,
 +		((source_disabled << 2) | source_slot) & 0xff }, 6);
 +}
 +
@@ -938,10 +974,10 @@ index 34066e2a..725b3329 100644
 +	vdiv = s->vdiv[ch];
 +	level = s->level[ch];
 +	row = rows[vdiv];
-+	base = ch * 144 + column;
++	base = ch * CAL_OFFSET_CH_STRIDE + column;
 +	if (row >= 0) {
-+		low = cal[base + row * 12];
-+		high = cal[base + row * 12 + 1];
++		low = cal[base + row * CAL_OFFSET_ROW_LEN];
++		high = cal[base + row * CAL_OFFSET_ROW_LEN + 1];
 +		t = (float)(int)(low + high);
 +		t = t / 2.0f;
 +		t = t + 0.5f;
@@ -957,15 +993,14 @@ index 34066e2a..725b3329 100644
 +		high = (uint16_t)(mid + half);
 +		low = (uint16_t)(mid - half);
 +	} else {
-+		low = cal[base + vdiv * 12];
-+		high = cal[base + vdiv * 12 + 1];
++		low = cal[base + vdiv * CAL_OFFSET_ROW_LEN];
++		high = cal[base + vdiv * CAL_OFFSET_ROW_LEN + 1];
 +	}
 +	span = (float)((int)high - (int)low);
-+	span = span * 1.0f;
 +	value = span / 255.0f;
 +	value = value * (float)level;
 +	value = value + (float)low;
-+	dac = java_short((int)value);
++	dac = wrap_int16((int)value);
 +	cmd_bytes(c, (const uint8_t[]){ ch == 0 ? 0 : 1 << (ch - 1), 0,
 +		(uint16_t)dac & 0xff, ((uint16_t)dac >> 8) & 0xff }, 4);
 +}
@@ -980,6 +1015,13 @@ index 34066e2a..725b3329 100644
 +	return 9;
 +}
 +
++static int16_t gain_cal(const uint16_t *gains, const struct h6xx4_settings *s,
++		int ch, int k)
++{
++	return wrap_int16(gains[ch * CAL_GAIN_CH_STRIDE
++		+ vdiv_class(s->vdiv[ch]) * CAL_GAIN_ROW_LEN + k]);
++}
++
 +static void cmd_gain_calibration(struct h6xx4_cmd *c, const uint16_t *gains,
 +		const struct h6xx4_settings *s, int mode)
 +{
@@ -988,43 +1030,42 @@ index 34066e2a..725b3329 100644
 +	int k, ch, first, second;
 +	int64_t value;
 +
-+#define GAIN(ch, k) java_short(gains[(ch) * 72 + vdiv_class(s->vdiv[ch]) * 6 + (k)])
 +	if (mode == 1) {
 +		ch = first_channel(s->mask);
 +		for (k = 0; k < 4; k++) {
-+			cal[k] = GAIN(ch, 0);
++			cal[k] = gain_cal(gains, s, ch, 0);
 +			levels[k] = s->level[ch];
 +		}
 +	} else if (mode == 2) {
 +		first = first_channel(s->mask);
 +		second = last_channel(s->mask);
 +		for (k = 0; k < 4; k++) {
-+			cal[k] = GAIN(first, 1);
++			cal[k] = gain_cal(gains, s, first, 1);
 +			levels[k] = s->level[first];
 +		}
-+		if (second != first)
-+			levels[2] = levels[3] = s->level[second];
++		if (second != first) {
++			levels[2] = s->level[second];
++			levels[3] = s->level[second];
++		}
 +	} else {
 +		for (k = 0; k < 4; k++) {
-+			cal[k] = GAIN(k, 2);
++			cal[k] = gain_cal(gains, s, k, 2);
 +			levels[k] = s->level[k];
 +		}
 +	}
-+#undef GAIN
-+	memset(c->data, 0, 26);
 +	c->data[0] = 0x1e;
 +	for (k = 0; k < 4; k++) {
-+		levels[k] = java_short((int)(((levels[k] & 0xffff) - ADC_CENTER) * 200.0 / 256.0 + 128.5));
-+		put_le(&c->data[2 + 2 * k], (uint16_t)cal[k], 2);
++		levels[k] = wrap_int16((int)(((levels[k] & 0xffff) - ADC_CENTER) * 200.0 / 256.0 + 128.5));
++		WL16(&c->data[2 + 2 * k], (uint16_t)cal[k]);
 +	}
 +	for (k = 0; k < 4; k++) {
 +		if (cal[k] == CAL_GAIN_UNITY)
 +			continue;
-+		value = (int)((1.0 - ((uint16_t)cal[k]) * 1.0 / 1024.0)
-+			* (levels[k] & 0xffff) * 1024.0 * 1.0 + 0.5);
++		value = (int)((1.0 - (uint16_t)cal[k] / 1024.0)
++			* (levels[k] & 0xffff) * 1024.0 + 0.5);
 +		if (value < 0)
 +			value += 33554432;
-+		put_le(&c->data[10 + 4 * k], value, 4);
++		WL32(&c->data[10 + 4 * k], value);
 +	}
 +	c->len = 26;
 +}
@@ -1037,9 +1078,9 @@ index 34066e2a..725b3329 100644
 +	t = (float)(level * 200);
 +	t = t / 256.0f;
 +	t = t + 28.5f;
-+	center = java_short((int)t);
-+	upper = java_short(center + 4);
-+	lower = java_short(center - 4);
++	center = wrap_int16((int)t);
++	upper = wrap_int16(center + 4);
++	lower = wrap_int16(center - 4);
 +	upper = CLAMP(upper, 0, 228);
 +	lower = MAX(lower, 0);
 +	if (lower > 228)
@@ -1047,8 +1088,10 @@ index 34066e2a..725b3329 100644
 +	c->data[0] = 0x07;
 +	c->data[1] = 0;
 +	for (k = 0; k < 4; k++) {
-+		c->data[2 + 4 * k] = c->data[3 + 4 * k] = upper & 0xff;
-+		c->data[4 + 4 * k] = c->data[5 + 4 * k] = lower & 0xff;
++		c->data[2 + 4 * k] = upper & 0xff;
++		c->data[3 + 4 * k] = upper & 0xff;
++		c->data[4 + 4 * k] = lower & 0xff;
++		c->data[5 + 4 * k] = lower & 0xff;
 +	}
 +	for (k = 0; k < 8; k++)
 +		c->data[18 + k] = center & 0xff;
@@ -1091,7 +1134,7 @@ index 34066e2a..725b3329 100644
 +		? dividers[s->timebase - 10] : 1;
 +	c = add_cmd(cmds, &n, 0);
 +	c->data[0] = 0x0f;
-+	put_le(&c->data[2], divider - 1, 4);
++	WL32(&c->data[2], divider - 1);
 +	c->len = 6;
 +
 +	cmd_window(add_cmd(cmds, &n, 0), s, fpga_version, mode);
@@ -1111,7 +1154,7 @@ index 34066e2a..725b3329 100644
 +		values[2] & 0x86, values[3] & 0x86, 1, 1 }, 8);
 +
 +	add_adc_setup(cmds, &n, s);
-+	cmds[n - 5].pause_ms = PAUSE_FRONTEND_SETTLE_MS;
++	cmds[n - ADC_SETUP_CMDS].pause_ms = PAUSE_FRONTEND_SETTLE_MS;
 +
 +	cmd_channel_select(add_cmd(cmds, &n, 0), s, mode);
 +	for (ch = 0; ch < H6XX4_CHANNELS; ch++)
@@ -1157,7 +1200,7 @@ index 34066e2a..725b3329 100644
 +	mode = h6xx4_sampling_mode(s->mask, s->timebase);
 +	scale = timebase_scale(s->timebase, mode);
 +	lag = scale > 0 ? (int)(fpga_delay(fpga_version) / scale) : 0;
-+	fraction = 1.0 * s->trigger_position / 100.0;
++	fraction = s->trigger_position / 100.0;
 +	write_pos = (pointer >> 16) & 0xffff;
 +	phase = (pointer >> 32) & 0xffff;
 +	n = h6xx4_channels_read(s->mask);
@@ -1185,7 +1228,7 @@ index 34066e2a..725b3329 100644
 +{
 +	int code;
 +
-+	code = java_short((int)(256.0 * (raw - ADC_RAW_LOW) / ADC_RAW_SPAN + 0.5));
++	code = wrap_int16((int)(256.0 * (raw - ADC_RAW_LOW) / ADC_RAW_SPAN + 0.5));
 +
 +	return CLAMP(code, 0, 255);
 +}
@@ -1241,7 +1284,8 @@ index 34066e2a..725b3329 100644
 +	uint8_t speed[10];
 +	int ret;
 +
-+	if ((ret = control_out(usb, REQ_COMMAND_BEGIN, begin, sizeof(begin))) < 0)
++	ret = control_out(usb, REQ_COMMAND_BEGIN, begin, sizeof(begin));
++	if (ret < 0)
 +		return ret;
 +
 +	/* The device answers 1 byte although the vendor software asks for 10. */
@@ -1252,7 +1296,8 @@ index 34066e2a..725b3329 100644
 +{
 +	int ret, transferred;
 +
-+	if ((ret = command_begin(usb)) < 0)
++	ret = command_begin(usb);
++	if (ret < 0)
 +		return ret;
 +	ret = libusb_bulk_transfer(usb->devhdl, EP_BULK_OUT, (uint8_t *)data, len,
 +		&transferred, USB_TIMEOUT_MS);
@@ -1267,7 +1312,8 @@ index 34066e2a..725b3329 100644
 +	uint8_t speed[10];
 +	int ret, transferred;
 +
-+	if ((ret = control_in(usb, REQ_SPEED, 0, speed, sizeof(speed))) < 0)
++	ret = control_in(usb, REQ_SPEED, 0, speed, sizeof(speed));
++	if (ret < 0)
 +		return ret;
 +	ret = libusb_bulk_transfer(usb->devhdl, EP_BULK_IN, buf, len,
 +		&transferred, USB_TIMEOUT_MS);
@@ -1293,9 +1339,11 @@ index 34066e2a..725b3329 100644
 +	uint8_t raw[2 * H6XX4_CAL_OFFSET_LEN];
 +	int ret, i;
 +
-+	if ((ret = command_begin(usb)) < 0)
++	ret = command_begin(usb);
++	if (ret < 0)
 +		return ret;
-+	if ((ret = read_exact(usb, REQ_EEPROM, addr, raw, 2 * count)) < 0)
++	ret = read_exact(usb, REQ_EEPROM, addr, raw, 2 * count);
++	if (ret < 0)
 +		return ret;
 +	for (i = 0; i < count; i++)
 +		out[i] = RL16(&raw[2 * i]);
@@ -1330,10 +1378,13 @@ index 34066e2a..725b3329 100644
 +	/* The vendor software sends this; the FX2 firmware stalls it. */
 +	control_out(usb, REQ_CHECK, check, sizeof(check));
 +
-+	for (i = 0; i < FPGA_VERSION_REPEATS; i++)
-+		if ((ret = send_command(usb, version_cmd, sizeof(version_cmd))) < 0)
++	for (i = 0; i < FPGA_VERSION_REPEATS; i++) {
++		ret = send_command(usb, version_cmd, sizeof(version_cmd));
++		if (ret < 0)
 +			goto err;
-+	if ((ret = read_reply(usb, reply, sizeof(reply))) < 0)
++	}
++	ret = read_reply(usb, reply, sizeof(reply));
++	if (ret < 0)
 +		goto err;
 +	if (ret < 2) {
 +		ret = LIBUSB_ERROR_IO;
@@ -1341,26 +1392,31 @@ index 34066e2a..725b3329 100644
 +	}
 +	devc->fpga_version = RL16(reply);
 +
-+	if ((ret = read_exact(usb, REQ_EEPROM, INFO_ADDR, info, sizeof(info))) < 0)
++	ret = read_exact(usb, REQ_EEPROM, INFO_ADDR, info, sizeof(info));
++	if (ret < 0)
 +		goto err;
-+	if ((ret = read_exact(usb, REQ_ID, ID_ADDR, id, sizeof(id))) < 0)
++	ret = read_exact(usb, REQ_ID, ID_ADDR, id, sizeof(id));
++	if (ret < 0)
 +		goto err;
 +	devc->pcb_number = h6xx4_pcb_number(&info[PCB_VERSION_OFFSET], PCB_VERSION_LEN);
 +
 +	for (i = 0; i < G_N_ELEMENTS(init_regs); i++) {
 +		g_usleep(init_regs[i].pause_ms * 1000);
-+		if ((ret = send_command(usb, init_regs[i].data, 8)) < 0)
++		ret = send_command(usb, init_regs[i].data, 8);
++		if (ret < 0)
 +			goto err;
 +	}
 +
-+	if ((ret = read_calibration(usb, CAL_OFFSET_ADDR, devc->cal.offsets,
-+			H6XX4_CAL_OFFSET_LEN)) < 0)
++	ret = read_calibration(usb, CAL_OFFSET_ADDR, devc->cal.offsets,
++			H6XX4_CAL_OFFSET_LEN);
++	if (ret < 0)
 +		goto err;
 +	if (devc->cal.offsets[H6XX4_CAL_OFFSET_LEN - 1] != CAL_OFFSET_VALID)
 +		sr_warn("No offset calibration in the EEPROM; using defaults.");
 +	h6xx4_sanitize_offsets(devc->cal.offsets);
-+	if ((ret = read_calibration(usb, CAL_GAIN_ADDR, devc->cal.gains,
-+			H6XX4_CAL_GAIN_LEN)) < 0)
++	ret = read_calibration(usb, CAL_GAIN_ADDR, devc->cal.gains,
++			H6XX4_CAL_GAIN_LEN);
++	if (ret < 0)
 +		goto err;
 +	h6xx4_sanitize_gains(devc->cal.gains);
 +
@@ -1411,9 +1467,11 @@ index 34066e2a..725b3329 100644
 +	uint8_t reply[REPLY_MAX];
 +	int ret;
 +
-+	if ((ret = send_command(sdi->conn, cmd, sizeof(cmd))) < 0)
++	ret = send_command(sdi->conn, cmd, sizeof(cmd));
++	if (ret < 0)
 +		return ret;
-+	if ((ret = read_reply(sdi->conn, reply, sizeof(reply))) < 0)
++	ret = read_reply(sdi->conn, reply, sizeof(reply));
++	if (ret < 0)
 +		return ret;
 +	if (ret < 2)
 +		return LIBUSB_ERROR_IO;
@@ -1434,9 +1492,11 @@ index 34066e2a..725b3329 100644
 +
 +	devc = sdi->priv;
 +	usb = sdi->conn;
-+	if ((ret = send_command(usb, pointer_cmd, sizeof(pointer_cmd))) < 0)
++	ret = send_command(usb, pointer_cmd, sizeof(pointer_cmd));
++	if (ret < 0)
 +		return ret;
-+	if ((ret = read_reply(usb, reply, sizeof(reply))) < 0)
++	ret = read_reply(usb, reply, sizeof(reply));
++	if (ret < 0)
 +		return ret;
 +	if (ret < POINTER_LEN)
 +		return LIBUSB_ERROR_IO;
@@ -1450,15 +1510,18 @@ index 34066e2a..725b3329 100644
 +	cmd[0] = 0x0e;
 +	cmd[1] = 0;
 +	WL16(&cmd[2], address);
-+	if ((ret = send_command(usb, cmd, sizeof(cmd))) < 0)
++	ret = send_command(usb, cmd, sizeof(cmd));
++	if (ret < 0)
 +		return ret;
 +
 +	length = n * devc->settings.depth;
 +	cmd[0] = 0x05;
 +	WL16(&cmd[2], length / 2);
-+	if ((ret = send_command(usb, cmd, sizeof(cmd))) < 0)
++	ret = send_command(usb, cmd, sizeof(cmd));
++	if (ret < 0)
 +		return ret;
-+	if ((ret = control_in(usb, REQ_SPEED, 0, reply, 10)) < 0)
++	ret = control_in(usb, REQ_SPEED, 0, reply, 10);
++	if (ret < 0)
 +		return ret;
 +	ret = libusb_bulk_transfer(usb->devhdl, EP_BULK_IN, devc->buf, length,
 +		&transferred, USB_TIMEOUT_MS);
@@ -1530,24 +1593,27 @@ index 34066e2a..725b3329 100644
 +	(void)revents;
  
  	sdi = cb_data;
--	if (!sdi)
-+	if (!sdi || !(devc = sdi->priv))
+ 	if (!sdi)
+ 		return TRUE;
+-
+ 	devc = sdi->priv;
+ 	if (!devc)
  		return TRUE;
  
--	devc = sdi->priv;
--	if (!devc)
-+	if ((ret = read_status(sdi, &status)) < 0) {
+-	if (revents == G_IO_IN) {
+-		/* TODO */
++	ret = read_status(sdi, &status);
++	if (ret < 0) {
 +		sr_err("Status read failed: %s.", libusb_error_name(ret));
 +		sr_dev_acquisition_stop(sdi);
 +		return TRUE;
 +	}
 +	if (!(status & STATUS_READY))
- 		return TRUE;
- 
--	if (revents == G_IO_IN) {
--		/* TODO */
++		return TRUE;
++
 +	n = h6xx4_channels_read(devc->settings.mask);
-+	if ((ret = read_record(sdi, n)) < 0) {
++	ret = read_record(sdi, n);
++	if (ret < 0) {
 +		sr_err("Record read failed: %s.", libusb_error_name(ret));
 +		sr_dev_acquisition_stop(sdi);
 +		return TRUE;

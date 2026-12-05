@@ -1,4 +1,4 @@
-From 898eb7c9b7471381010236c57a029ca754382c8c Mon Sep 17 00:00:00 2001
+From cbfbc9fa74efc4a48dc7a70a894e660f62d4a4f6 Mon Sep 17 00:00:00 2001
 From: Andrew Shevchuk <dev.ashevchuk@gmail.com>
 Date: Fri, 4 Dec 2026 23:53:03 +0200
 Subject: [PATCH 7/9] hantek-6xx4: Wind up the acquisition in the session
@@ -18,10 +18,10 @@ on.
  3 files changed, 17 insertions(+), 5 deletions(-)
 
 diff --git a/src/hardware/hantek-6xx4/api.c b/src/hardware/hantek-6xx4/api.c
-index 747ded78..34102650 100644
+index 46d6b3db..3495c34d 100644
 --- a/src/hardware/hantek-6xx4/api.c
 +++ b/src/hardware/hantek-6xx4/api.c
-@@ -506,6 +506,7 @@ static int dev_acquisition_start(const struct sr_dev_inst *sdi)
+@@ -523,6 +523,7 @@ static int dev_acquisition_start(const struct sr_dev_inst *sdi)
  		* (s->roll ? H6XX4_ROLL_MAX_SAMPLES : s->depth));
  	devc->num_frames = 0;
  	devc->num_samples = 0;
@@ -29,7 +29,7 @@ index 747ded78..34102650 100644
  	memset(&devc->roll, 0, sizeof(devc->roll));
  
  	if (h6xx4_configure(sdi) != SR_OK)
-@@ -530,11 +531,13 @@ static int dev_acquisition_stop(struct sr_dev_inst *sdi)
+@@ -547,11 +548,13 @@ static int dev_acquisition_stop(struct sr_dev_inst *sdi)
  {
  	struct dev_context *devc;
  
@@ -48,11 +48,11 @@ index 747ded78..34102650 100644
  	return SR_OK;
  }
 diff --git a/src/hardware/hantek-6xx4/protocol.c b/src/hardware/hantek-6xx4/protocol.c
-index 37d82056..f634b523 100644
+index f85479ce..f4c68117 100644
 --- a/src/hardware/hantek-6xx4/protocol.c
 +++ b/src/hardware/hantek-6xx4/protocol.c
-@@ -1173,6 +1173,14 @@ SR_PRIV int hantek_6xx4_receive_data(int fd, int revents, void *cb_data)
- 	if (!sdi || !(devc = sdi->priv))
+@@ -1233,6 +1233,14 @@ SR_PRIV int hantek_6xx4_receive_data(int fd, int revents, void *cb_data)
+ 	if (!devc)
  		return TRUE;
  
 +	if (devc->stop_requested) {
@@ -66,7 +66,7 @@ index 37d82056..f634b523 100644
  	now = g_get_monotonic_time();
  	if (devc->settings.roll) {
  		if (now < devc->next_roll_read)
-@@ -1186,7 +1194,7 @@ SR_PRIV int hantek_6xx4_receive_data(int fd, int revents, void *cb_data)
+@@ -1246,7 +1254,7 @@ SR_PRIV int hantek_6xx4_receive_data(int fd, int revents, void *cb_data)
  		sr_err("Acquisition failed: %s.", libusb_error_name(ret));
  	if (ret != 0 || (devc->limit_msec
  			&& (uint64_t)(now - devc->start_time) / 1000 >= devc->limit_msec))

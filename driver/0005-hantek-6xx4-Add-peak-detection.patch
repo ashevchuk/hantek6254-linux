@@ -1,4 +1,4 @@
-From b7f5281a27608a243ea2330d0a50834df2988791 Mon Sep 17 00:00:00 2001
+From 2efa025ef34545817308853ab3604f9a0abbae4f Mon Sep 17 00:00:00 2001
 From: Andrew Shevchuk <dev.ashevchuk@gmail.com>
 Date: Fri, 4 Dec 2026 23:07:43 +0200
 Subject: [PATCH 5/9] hantek-6xx4: Add peak detection.
@@ -13,7 +13,7 @@ then alternate maximum and minimum of each interval.
  3 files changed, 14 insertions(+)
 
 diff --git a/src/hardware/hantek-6xx4/api.c b/src/hardware/hantek-6xx4/api.c
-index a7c33e2b..d2bd8517 100644
+index 9fa3b632..59deb27a 100644
 --- a/src/hardware/hantek-6xx4/api.c
 +++ b/src/hardware/hantek-6xx4/api.c
 @@ -58,6 +58,7 @@ static const uint32_t devopts[] = {
@@ -24,7 +24,7 @@ index a7c33e2b..d2bd8517 100644
  	/* Set for all channels at once; per channel through the channel groups. */
  	SR_CONF_VDIV | SR_CONF_SET,
  	SR_CONF_COUPLING | SR_CONF_SET,
-@@ -289,6 +290,9 @@ static int config_get(uint32_t key, GVariant **data,
+@@ -292,6 +293,9 @@ static int config_get(uint32_t key, GVariant **data,
  	case SR_CONF_BUFFERSIZE:
  		*data = g_variant_new_uint64(s->depth);
  		break;
@@ -34,7 +34,7 @@ index a7c33e2b..d2bd8517 100644
  	default:
  		return SR_ERR_NA;
  	}
-@@ -382,6 +386,9 @@ static int config_set(uint32_t key, GVariant *data,
+@@ -394,6 +398,9 @@ static int config_set(uint32_t key, GVariant *data,
  			return SR_ERR_ARG;
  		s->depth = buffersizes[idx];
  		break;
@@ -45,20 +45,20 @@ index a7c33e2b..d2bd8517 100644
  		return SR_ERR_NA;
  	}
 diff --git a/src/hardware/hantek-6xx4/protocol.c b/src/hardware/hantek-6xx4/protocol.c
-index a0a6ca66..1fa0736a 100644
+index d68146d5..fdb0b675 100644
 --- a/src/hardware/hantek-6xx4/protocol.c
 +++ b/src/hardware/hantek-6xx4/protocol.c
-@@ -394,6 +394,12 @@ static void cmd_channel_select(struct h6xx4_cmd *c, const struct h6xx4_settings
+@@ -419,6 +419,12 @@ static void cmd_channel_select(struct h6xx4_cmd *c, const struct h6xx4_settings
  	else
  		source_slot = 0;
- 	byte2 = 63 & (((mask & 15) << 2) | (i7 & 3));
+ 	byte2 = 63 & (((mask & 15) << 2) | (rate_halvings & 3));
 +	/*
 +	 * Bit 6 enables peak detect, as Hantek's Windows driver sets it; the
 +	 * Android SDK masks this byte to 6 bits.
 +	 */
 +	if (s->peak_detect)
 +		byte2 |= 0x40;
- 	cmd_bytes(c, (const uint8_t[]){ 0x12, 0, byte2, 0, i8 & 3,
+ 	cmd_bytes(c, (const uint8_t[]){ 0x12, 0, byte2, 0, (max_halvings - rate_halvings) & 3,
  		((source_disabled << 2) | source_slot) & 0xff }, 6);
  }
 diff --git a/src/hardware/hantek-6xx4/protocol.h b/src/hardware/hantek-6xx4/protocol.h

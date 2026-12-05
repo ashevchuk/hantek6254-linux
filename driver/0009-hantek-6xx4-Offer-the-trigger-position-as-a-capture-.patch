@@ -1,4 +1,4 @@
-From 01b7b7fdd9a7aaf915bcb95798bda36d58cc5583 Mon Sep 17 00:00:00 2001
+From 774f56c27e2fee6f5df0e2d4967d081b7b183c23 Mon Sep 17 00:00:00 2001
 From: Andrew Shevchuk <dev.ashevchuk@gmail.com>
 Date: Sat, 5 Dec 2026 00:32:59 +0200
 Subject: [PATCH 9/9] hantek-6xx4: Offer the trigger position as a capture
@@ -12,7 +12,7 @@ SR_CONF_HORIZ_TRIGGERPOS; both set the same value.
  1 file changed, 10 insertions(+)
 
 diff --git a/src/hardware/hantek-6xx4/api.c b/src/hardware/hantek-6xx4/api.c
-index 34102650..7fe10466 100644
+index 3495c34d..1b8fd21b 100644
 --- a/src/hardware/hantek-6xx4/api.c
 +++ b/src/hardware/hantek-6xx4/api.c
 @@ -56,6 +56,8 @@ static const uint32_t devopts[] = {
@@ -24,7 +24,7 @@ index 34102650..7fe10466 100644
  	SR_CONF_CONTINUOUS | SR_CONF_GET | SR_CONF_SET,
  	SR_CONF_BUFFERSIZE | SR_CONF_GET | SR_CONF_SET | SR_CONF_LIST,
  	SR_CONF_PEAK_DETECTION | SR_CONF_GET | SR_CONF_SET,
-@@ -289,6 +291,9 @@ static int config_get(uint32_t key, GVariant **data,
+@@ -297,6 +299,9 @@ static int config_get(uint32_t key, GVariant **data,
  	case SR_CONF_HORIZ_TRIGGERPOS:
  		*data = g_variant_new_double(devc->horiz_triggerpos);
  		break;
@@ -34,7 +34,7 @@ index 34102650..7fe10466 100644
  	case SR_CONF_CONTINUOUS:
  		*data = g_variant_new_boolean(s->auto_sweep);
  		break;
-@@ -397,6 +402,11 @@ static int config_set(uint32_t key, GVariant *data,
+@@ -413,6 +418,11 @@ static int config_set(uint32_t key, GVariant *data,
  			return SR_ERR_ARG;
  		devc->horiz_triggerpos = pos;
  		break;
