@@ -1,4 +1,4 @@
-From 9379fabe44242851f406150b392f52bf89798a78 Mon Sep 17 00:00:00 2001
+From b3c6bf6f0281e60277f31174cc2d15747438007d Mon Sep 17 00:00:00 2001
 From: Andrew Shevchuk <dev.ashevchuk@gmail.com>
 Date: Sat, 5 Dec 2026 00:32:59 +0200
 Subject: [PATCH] binding/device: Bind trigger level, trigger position and peak
@@ -7,13 +7,16 @@ Subject: [PATCH] binding/device: Bind trigger level, trigger position and peak
 Oscilloscope drivers offer SR_CONF_TRIGGER_LEVEL and SR_CONF_HORIZ_TRIGGERPOS
 as doubles and SR_CONF_PEAK_DETECTION as a boolean, but the device popup
 skipped them, so these settings could not be changed from PulseView.
+
+The trigger level is shown without a unit: rigol-ds and siglent-sds report
+it in volts, hantek-dso as a fraction of the screen height.
 ---
- pv/binding/device.cpp | 22 ++++++++++++++++++++++
+ pv/binding/device.cpp | 24 ++++++++++++++++++++++++
  pv/binding/device.hpp |  4 ++++
- 2 files changed, 26 insertions(+)
+ 2 files changed, 28 insertions(+)
 
 diff --git a/pv/binding/device.cpp b/pv/binding/device.cpp
-index 855052cd..585cdab9 100644
+index 855052cd..5aacd9a3 100644
 --- a/pv/binding/device.cpp
 +++ b/pv/binding/device.cpp
 @@ -24,6 +24,7 @@
@@ -32,7 +35,7 @@ index 855052cd..585cdab9 100644
  using pv::prop::Enum;
  using pv::prop::Int;
  using pv::prop::Property;
-@@ -124,9 +126,19 @@ Device::Device(shared_ptr<sigrok::Configurable> configurable) :
+@@ -124,9 +126,21 @@ Device::Device(shared_ptr<sigrok::Configurable> configurable) :
  		case SR_CONF_POWER_OFF:
  		case SR_CONF_AVERAGING:
  		case SR_CONF_CONTINUOUS:
@@ -41,7 +44,9 @@ index 855052cd..585cdab9 100644
  			break;
  
 +		case SR_CONF_TRIGGER_LEVEL:
-+			bind_double(descr, "", " V", 3, pair<double, double>(-1000.0, 1000.0), 0.1,
++			// No unit suffix: drivers report this key in volts or as a
++			// fraction of the screen height.
++			bind_double(descr, "", "", 3, pair<double, double>(-1000.0, 1000.0), 0.1,
 +				get, set);
 +			break;
 +
@@ -52,7 +57,7 @@ index 855052cd..585cdab9 100644
  		case SR_CONF_TIMEBASE:
  			bind_enum(descr, "", key, capabilities, get, set, print_timebase);
  			break;
-@@ -194,6 +206,16 @@ void Device::bind_enum(const QString &name, const QString &desc,
+@@ -194,6 +208,16 @@ void Device::bind_enum(const QString &name, const QString &desc,
  	}
  }
  
