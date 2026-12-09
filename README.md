@@ -2,9 +2,9 @@
 
 Linux support for the Hantek 6254BD USB oscilloscope (USB `04b5:6cde`,
 "DSO Device"): a command-line capture utility that writes waveforms to CSV,
-a libsigrok driver (`hantek-6xx4`, for sigrok-cli and PulseView, in
-development), and a backup and restore kit for the device's EEPROM and
-flash.
+a libsigrok driver (`hantek-6xx4`, for sigrok-cli and PulseView; PulseView
+with the driver is available as an AppImage), and a backup and restore kit
+for the device's EEPROM and flash.
 
 Hantek ships software for Windows and Android only; sigrok lists the
 6254BD as "planned". The protocol here is ported from Hantek's own Android
@@ -233,9 +233,15 @@ is in `firmware/README.md`.
 
 ## libsigrok driver
 
-The driver `hantek-6xx4` is developed against libsigrok git master for
-submission upstream; `driver/` holds it as a patch series with build
-instructions. It
+The driver `hantek-6xx4` is kept in
+[libsigrok-hantek6xx4](https://github.com/ashevchuk/libsigrok-hantek6xx4)
+(libsigrok with the driver, branch `hantek6xx4`); `driver/` holds it as a
+patch series with build instructions. Its submission to libsigrok
+(sigrokproject/libsigrok#326) was closed without a technical review.
+PulseView with this driver and the trigger controls of `pulseview/` is
+built as an AppImage in
+[pulseview-hantek6xx4](https://github.com/ashevchuk/pulseview-hantek6xx4/releases).
+The driver
 supports the same acquisition features as the Python tool except the
 pulse-width trigger (libsigrok has no configuration keys for it yet). Its
 command encoding is tested against the recorded SDK traffic by

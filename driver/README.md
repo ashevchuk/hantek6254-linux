@@ -2,7 +2,8 @@
 
 The driver as a patch series against libsigrok git master (base commit
 `0bc24877`, "bindings/python: Add __repr__() to 'ChannelGroup' class").
-It will also be offered upstream through a libsigrok fork.
+The same commits are the branch `hantek-6xx4` of
+[libsigrok-hantek6xx4](https://github.com/ashevchuk/libsigrok-hantek6xx4).
 
 | Patch | Content |
 |---|---|

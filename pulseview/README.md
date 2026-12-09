@@ -1,5 +1,9 @@
 # PulseView patch
 
+A ready-built PulseView with this patch and the `hantek-6xx4` driver is
+released as an AppImage in
+[pulseview-hantek6xx4](https://github.com/ashevchuk/pulseview-hantek6xx4/releases).
+
 PulseView's device popup does not show the trigger level, the horizontal
 trigger position or peak detection, although oscilloscope drivers offer
 them (`SR_CONF_TRIGGER_LEVEL`, `SR_CONF_HORIZ_TRIGGERPOS`,
