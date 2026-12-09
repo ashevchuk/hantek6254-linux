@@ -389,7 +389,9 @@ Seen on hardware (tested unit, CH1 and a multimeter):
 - Burst: the trigger flag has to stay set for a while. `c | 0x40`
   followed by `c` about 1 ms later emits nothing; 1 ms and more emits the
   burst (`Scope.exe` holds it about 12 ms).
-- AM: the envelope runs from `1 - depth` to 1 times the amplitude.
+- AM: the envelope runs from `1 - depth` to 1 times the amplitude, and its
+  shape follows the waveform table: a sine gives a sine envelope, a square
+  a square envelope, at the modulation frequency.
 - FM: the output is an unmodulated sine at half the carrier frequency, for
   any index, with `Scope.exe` too. The 16-bit field limits the index to
   less than 32 anyway.
