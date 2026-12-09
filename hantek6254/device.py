@@ -1,13 +1,16 @@
 """Hantek 6254BD protocol, following the request order of Hantek's Android SDK.
 
 Every transfer sequence here is reproduced from the vendor SDK and checked
-against its recorded traffic in tests/vectors. Nothing outside those
-sequences is sent to the device; in particular there is no EEPROM write.
+against its recorded traffic in tests/vectors; the generator commands
+(dds.py) follow the traffic of the vendor's Scope.exe. Nothing outside
+those sequences is sent to the device; in particular there is no EEPROM
+write.
 """
 
 import time
 from dataclasses import dataclass, field
 
+import dds
 import protocol
 from protocol import Settings
 
@@ -243,6 +246,13 @@ class Hantek6254:
         self._command(protocol.cmd_read_address(protocol.start_address(s, pointer, self.fpga)))
         channels = self._by_channel(s, order, self._read_block(n, s.depth), s.depth)
         return Capture(bool(status & protocol.STATUS_TRIGGERED), protocol.capture_rate(s), channels)
+
+    def dds_calibration(self) -> float:
+        return dds.calibration(self._read_calibration(dds.CAL_ADDR, dds.CAL_WORDS))
+
+    def send(self, cmds: list) -> None:
+        for cmd in cmds:
+            self._command(cmd)
 
     def read_info(self) -> DeviceInfo:
         self.check_connection()

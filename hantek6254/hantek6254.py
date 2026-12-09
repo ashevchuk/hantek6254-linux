@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import calibration
+import dds
 import protocol
 from device import Hantek6254
 from usbfs import UsbfsTransport
@@ -27,6 +28,169 @@ def cmd_info(_args) -> None:
     print(f"PCB version:  {info.pcb_version}")
     print(f"Serial:       {info.serial}")
     print(f"Driver date:  {info.driver_date}")
+
+
+MV_PER_V = 1000
+MAX_AMPLITUDE_V = dds.FULL_SCALE_MV / MV_PER_V
+
+
+def open_generator(transport) -> tuple:
+    device = Hantek6254(transport)
+    info = device.read_info()
+    if info.fpga_version < dds.MIN_FPGA:
+        sys.exit(f"FPGA version 0x{info.fpga_version:04x}: generator commands are known only "
+                 f"from 0x{dds.MIN_FPGA:04x}")
+    return device, device.dds_calibration()
+
+
+def generator_settings(args) -> tuple:
+    """(mode flags, modulation source, carrier, modulation frequency) from the wave options."""
+    if not 0 <= args.amplitude <= MAX_AMPLITUDE_V:
+        sys.exit(f"--amplitude: 0..{MAX_AMPLITUDE_V:g} V peak, got {args.amplitude}")
+    if abs(args.offset) > MAX_AMPLITUDE_V:
+        sys.exit(f"--offset: -{MAX_AMPLITUDE_V:g}..{MAX_AMPLITUDE_V:g} V, got {args.offset}")
+    if args.cycles < 0:
+        sys.exit(f"--cycles: expected 0 (continuous) or more, got {args.cycles}")
+    flags = dds.FLAG_DDS | (dds.FLAG_BURST if args.cycles else 0)
+    am_depth, fm_index, source = dds.DEFAULT_AM_DEPTH, None, 0
+    if args.am is not None and args.fm is not None:
+        sys.exit("--am and --fm exclude each other")
+    if args.am is not None:
+        if not 0 <= args.am <= 1:
+            sys.exit(f"--am: depth 0..1, got {args.am}")
+        flags |= dds.FLAG_AM
+        am_depth = args.am
+    if args.fm is not None:
+        if not args.mod_frequency:
+            sys.exit("--fm needs --mod-frequency (the modulation index is deviation / modulation frequency)")
+        flags |= dds.FLAG_FM
+        fm_index = args.fm / args.mod_frequency
+    modulated = flags & (dds.FLAG_AM | dds.FLAG_FM)
+    if args.mod_source is not None:
+        if not modulated:
+            sys.exit("--mod-source needs --am or --fm")
+        flags |= dds.FLAG_EXTERNAL
+        source = args.mod_source - 1
+    elif modulated and not args.mod_frequency:
+        sys.exit("--am needs --mod-frequency or --mod-source")
+    carrier = dds.Carrier(args.frequency, round(args.amplitude * MV_PER_V), round(args.offset * MV_PER_V),
+                          args.cycles, am_depth, fm_index)
+    return flags, source, carrier, args.mod_frequency if modulated and args.mod_source is None else None
+
+
+def shape_from_args(args) -> dds.Shape:
+    return dds.Shape(args.shape, args.phase, args.duty, args.rise, args.high, args.fall, not args.exponent_falling)
+
+
+def describe_carrier(c: dds.Carrier) -> str:
+    return f"{c.frequency:g} Hz, {c.amplitude_mv / MV_PER_V:g} V peak, offset {c.offset_mv / MV_PER_V:g} V"
+
+
+def cmd_dds_wave(args) -> None:
+    flags, source, carrier, mod_frequency = generator_settings(args)
+    try:
+        codes = dds.shape_codes(shape_from_args(args))
+        with UsbfsTransport() as transport:
+            device, cal = open_generator(transport)
+            wanted = describe_carrier(carrier)
+            carrier.offset_mv = dds.offset_command_mv(carrier.offset_mv, cal)
+            device.send(dds.start_sequence(flags, codes, carrier, cal, source, mod_frequency))
+    except ValueError as e:
+        sys.exit(str(e))
+    print(f"generator on: {args.shape}, {wanted}, mode 0x{flags:02x}, calibration {cal:g}")
+
+
+def cmd_dds_off(_args) -> None:
+    with UsbfsTransport() as transport:
+        open_generator(transport)[0].send([dds.cmd_output(False)])
+    print("generator off")
+
+
+def cmd_dds_trigger(_args) -> None:
+    with UsbfsTransport() as transport:
+        device = open_generator(transport)[0]
+        arm, release = dds.trigger_sequence(dds.FLAG_DDS | dds.FLAG_BURST)
+        device.send([arm])
+        time.sleep(dds.TRIGGER_HOLD_S)
+        device.send([release])
+    print("burst triggered")
+
+
+def cmd_dds_sweep(args) -> None:
+    flags, source, carrier, mod_frequency = generator_settings(args)
+    try:
+        freqs = dds.sweep_frequencies(args.start, args.stop, args.steps, args.log)
+        codes = dds.shape_codes(shape_from_args(args))
+    except ValueError as e:
+        sys.exit(str(e))
+    carrier.frequency = freqs[0]
+    with UsbfsTransport() as transport:
+        device, cal = open_generator(transport)
+        carrier.offset_mv = dds.offset_command_mv(carrier.offset_mv, cal)
+        device.send(dds.start_sequence(flags, codes, carrier, cal, source, mod_frequency))
+        print(f"sweeping {args.start:g}..{args.stop:g} Hz in {args.steps} steps of {args.step_time:g} ms; "
+              "Ctrl-C stops at the current frequency", flush=True)
+        sweeps = 0
+        try:
+            while not args.count or sweeps < args.count:
+                for f in freqs:
+                    carrier.frequency = f
+                    device.send([dds.cmd_carrier(carrier, cal)])
+                    time.sleep(args.step_time / 1000)
+                sweeps += 1
+        except KeyboardInterrupt:
+            pass
+    print(f"stopped at {carrier.frequency:g} Hz after {sweeps} full sweeps")
+
+
+def read_waveform(path: Path) -> list:
+    values = []
+    for n, line in enumerate(path.read_text().splitlines(), 1):
+        text = line.split("#", 1)[0].strip()
+        if not text:
+            continue
+        try:
+            values += [float(v) for v in text.replace(",", " ").split()]
+        except ValueError:
+            sys.exit(f"{path}:{n}: not a number: {line!r}")
+    if not values:
+        sys.exit(f"{path}: no samples")
+    if max(abs(v) for v in values) > 1:
+        sys.exit(f"{path}: samples must lie in -1..1 (fractions of full scale)")
+    return values
+
+
+def cmd_dds_arb(args) -> None:
+    values = read_waveform(Path(args.file))
+    try:
+        divider, points, periods = dds.arb_clock(args.frequency)
+        with UsbfsTransport() as transport:
+            device, cal = open_generator(transport)
+            device.send(dds.arb_sequence(values, args.frequency, cal))
+    except ValueError as e:
+        sys.exit(str(e))
+    print(f"arbitrary waveform on: {len(values)} samples resampled to {points} ({periods} periods), "
+          f"divider {divider}, calibration {cal:g}")
+
+
+def add_wave_options(p, frequency: bool = True) -> None:
+    p.add_argument("--shape", default="sine", choices=dds.SHAPES)
+    if frequency:
+        p.add_argument("--frequency", type=float, default=1000.0, help="Hz")
+    p.add_argument("--amplitude", type=float, default=1.0, help=f"V peak, 0..{MAX_AMPLITUDE_V:g}")
+    p.add_argument("--offset", type=float, default=0.0, help="V")
+    p.add_argument("--phase", type=float, default=0.0, help="fraction of a period")
+    p.add_argument("--duty", type=float, default=0.5, help="square and ramp, 0..1")
+    p.add_argument("--rise", type=float, default=0.2, help="trapezoid, fraction of a period")
+    p.add_argument("--high", type=float, default=0.4, help="trapezoid, fraction of a period")
+    p.add_argument("--fall", type=float, default=0.2, help="trapezoid, fraction of a period")
+    p.add_argument("--exponent-falling", action="store_true", help="exponent: the falling form")
+    p.add_argument("--cycles", type=int, default=0, help="burst of N cycles per trigger; 0 runs continuously")
+    p.add_argument("--am", type=float, metavar="DEPTH", help="amplitude modulation, depth 0..1")
+    p.add_argument("--fm", type=float, metavar="HZ", help="frequency modulation, deviation in Hz")
+    p.add_argument("--mod-frequency", type=float, metavar="HZ", help="modulation frequency")
+    p.add_argument("--mod-source", type=int, choices=range(1, protocol.CHANNELS + 1),
+                   help="modulate from this scope input instead of the internal oscillator")
 
 
 def per_channel(text: str, convert, name: str) -> list:
@@ -293,6 +457,27 @@ def main() -> None:
     cal.add_argument("--base", help="table image to start from, e.g. the output of an earlier run; "
                                     "default: the table in the EEPROM")
     cal.add_argument("--timeout", type=float, default=5.0, help="seconds to wait for each capture")
+    gen = sub.add_parser("dds", help="signal generator output (stays on after the command)")
+    gsub = gen.add_subparsers(required=True)
+    wave = gsub.add_parser("wave", help="generate a shape")
+    add_wave_options(wave)
+    wave.set_defaults(func=cmd_dds_wave)
+    gsub.add_parser("off", help="switch the output off").set_defaults(func=cmd_dds_off)
+    gsub.add_parser("trigger", help="fire one burst (after dds wave --cycles N)").set_defaults(func=cmd_dds_trigger)
+    sweep = gsub.add_parser("sweep", help="frequency sweep stepped by the host")
+    sweep.add_argument("--start", type=float, required=True, help="Hz")
+    sweep.add_argument("--stop", type=float, required=True, help="Hz")
+    sweep.add_argument("--steps", type=int, default=50)
+    sweep.add_argument("--step-time", type=float, default=200.0, help="ms per step")
+    sweep.add_argument("--log", action="store_true", help="logarithmic steps")
+    sweep.add_argument("--count", type=int, default=0, help="number of sweeps; 0 runs until Ctrl-C")
+    add_wave_options(sweep, frequency=False)
+    sweep.set_defaults(func=cmd_dds_sweep, frequency=0.0)
+    arb = gsub.add_parser("arb", help="arbitrary waveform from a file")
+    arb.add_argument("file", help="one period, samples -1..1 (full scale, +-3.5 V) separated by spaces, commas or newlines")
+    arb.add_argument("--frequency", type=float, default=1000.0, help="Hz")
+    arb.set_defaults(func=cmd_dds_arb)
+
     args = parser.parse_args()
     args.func(args)
 

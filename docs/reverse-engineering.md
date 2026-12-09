@@ -7,9 +7,9 @@ Where each part of `protocol.md` comes from, so it can be rechecked.
 | Source | What it gives | How it was read |
 |---|---|---|
 | Hantek Android SDK `ht6000api.aar` (from `hackhantek/hantek6004`) | start-up, configuration, normal capture, roll read, calibration use | jadx; bytecode (`javap -c`) where jadx is wrong; executed on a desktop JVM by `harness/` to record exact traffic |
-| Hantek Windows software 2.2.7: `HTHardDll.dll` | record length, peak detect, pulse-width trigger, flash read, force trigger (absent) | Ghidra headless (`tools/ghidra/`), objdump for x87 arithmetic |
+| Hantek Windows software 2.2.7: `HTHardDll.dll` | record length, peak detect, pulse-width trigger, flash read, force trigger (absent), generator commands (`dds*`) | Ghidra headless (`tools/ghidra/`), objdump for x87 arithmetic |
 | Hantek Windows software 2.2.7: `Scope.exe` | which driver functions the application calls and with which arguments | Ghidra headless, `CallersOf.java` |
-| Windows software running in a VM | traffic of the vendor application, LED behaviour, full gain calibration | usbmon + dumpcap, `tools/usb_trace.py` |
+| Windows software running in a VM | traffic of the vendor application, LED behaviour, full gain calibration, every generator mode | usbmon + dumpcap, `tools/usb_trace.py` |
 | FX2 firmware (`firmware/fx2-code.bin`) | which vendor requests exist, what `0xF1` does | `tools/fx2_firmware.py`, Ghidra 8051 |
 | Hardware | units and codes the code does not state, timing, limits | the capture tool and probe scripts, with known signals |
 
@@ -45,6 +45,21 @@ Where each part of `protocol.md` comes from, so it can be rechecked.
 - Peak detect pairs alternate maximum and minimum; the order within the
   pair follows the hardware phase.
 - The sample clock agrees with GPS within about 13 ppm (150 s at 500 Sa/s).
+
+## Signal generator
+
+The `dds*` exports of `HTHardDll.dll` give the command layout; their x87
+arithmetic (scale factors, truncation) was read from the disassembly and
+the constants from `.rdata`. `Scope.exe` was then driven through every
+generator control in a VM while usbmon recorded the traffic; one action at
+a time, with timestamps, so each packet maps to one control. Those packets
+are the test vectors in `hantek6254/tests/vectors/dds/`; the waveform
+samples match the tool's shapes within one code. The meaning of the mode
+flags, the burst trigger, the host-side sweep and the arbitrary-mode
+divider come from those traces. Output levels were then checked with the
+scope's own CH1 and a multimeter, and burst and FM side by side with
+`Scope.exe` showing CH1, which found the offset calibration, the burst
+trigger hold time and the FM failure listed in `protocol.md`.
 
 ## Flash read
 

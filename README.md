@@ -16,7 +16,8 @@ to 1 GSa/s, 2 channels up to 500 MSa/s, 3-4 channels up to 250 MSa/s) with
 edge and pulse-width triggering, pre-trigger position, auto/normal/single
 sweep, records up to 65024 samples per channel, roll mode and peak detect.
 Tested on one unit (FPGA version 0xD001, PCB V1.06). The signal generator
-of the "D" model is not supported.
+of the "D" model works with standard shapes, arbitrary waveforms, sweep,
+burst and AM; FM does not work on the tested unit (see "Signal generator").
 
 **Set the input range of every enabled channel to suit its signal.** A
 channel driven far beyond its range is reported to corrupt the data of the
@@ -136,6 +137,49 @@ python3 hantek6254.py roll -o slow.csv --duration 600 \
 The sample rate is 250 samples per division (500 Sa/s at 500 ms/div); the
 file grows while recording.
 
+## Signal generator
+
+`dds` drives the generator output (BNC "DDS" on the "D" model). The
+setting stays on after the command returns; `dds off` switches it off.
+
+```
+python3 hantek6254.py dds wave --shape sine --frequency 1000 --amplitude 1 --offset 0
+python3 hantek6254.py dds wave --shape square --frequency 50e3 --duty 0.25 --amplitude 2
+python3 hantek6254.py dds wave --frequency 10e3 --am 0.8 --mod-frequency 100
+python3 hantek6254.py dds wave --frequency 1000 --cycles 3   # then, per burst:
+python3 hantek6254.py dds trigger
+python3 hantek6254.py dds sweep --start 20 --stop 100e3 --steps 50 --step-time 200 --log
+python3 hantek6254.py dds arb wave.txt --frequency 1000
+python3 hantek6254.py dds off
+```
+
+- Shapes: `sine`, `square` and `ramp` (`--duty`), `trapezoid` (`--rise`,
+  `--high`, `--fall` as fractions of a period), `exponent`
+  (`--exponent-falling`), `noise` (uniform) and `gauss`; `--phase` shifts
+  any of them.
+- `--amplitude` is the peak voltage (0..3.5 V), `--offset` the DC offset
+  (-3.5..3.5 V), both at the output into a high-impedance load.
+- `--am DEPTH` modulates the amplitude between `1 - DEPTH` and 1 of the
+  set amplitude; `--mod-source N` takes the modulating signal from scope
+  input N instead of the internal oscillator (not tested).
+- `--cycles N` arms a burst of N periods; each `dds trigger` emits one.
+- The sweep is stepped by the host (as the vendor software does): it runs
+  until Ctrl-C or `--count` sweeps, with `--steps + 1` frequencies per
+  sweep including both ends.
+- `arb` plays one period from a text file of samples in -1..1 (full scale,
+  +-3.5 V), resampled to the length the sample clock allows; amplitude and
+  offset options do not apply. The sample clock is 200 MHz divided by an
+  integer, so the frequency is approximate below 200 kHz (1000 Hz gives
+  996.5 Hz; the vendor software has the same error).
+
+Checked on the tested unit with CH1 (x10 probe) and a multimeter with
+0.1 V resolution: frequency within 0.03% of the scope's own clock;
+amplitude and offset within a few percent after the correction described in
+`docs/protocol.md` (without it, as with the vendor software, a 1 V offset
+measured 1.1 V). FM (`--fm`) is implemented as the vendor software sends it, but
+the output is then an unmodulated carrier at half the frequency, with
+`Scope.exe` as well.
+
 ## Calibration
 
 The device stores per-channel offset and gain tables in its EEPROM. The
@@ -221,8 +265,8 @@ on that (an issue of the output module), so use `-O analog` or `-O srzip`.
 
 | Path | Content |
 |---|---|
-| `hantek6254/` | capture utility: `usbfs.py` (USB transport), `protocol.py` (command encoding), `device.py` (command sequences), `hantek6254.py` (CLI) |
-| `hantek6254/tests/` | tests that replay recorded SDK traffic; `vectors/` holds 209 recorded scenarios |
+| `hantek6254/` | capture utility: `usbfs.py` (USB transport), `protocol.py` (command encoding), `dds.py` (generator commands and waveforms), `device.py` (command sequences), `hantek6254.py` (CLI) |
+| `hantek6254/tests/` | tests that replay recorded SDK traffic; `vectors/` holds 209 recorded scenarios and, in `vectors/dds/`, generator commands recorded from the vendor's Windows software |
 | `backup/` | EEPROM dumps of one unit and tools to dump and restore calibration; see `backup/README.md` |
 | `harness/` | JVM harness that runs Hantek's Android SDK against a fake device to record the test vectors; see `harness/README.md` |
 | `firmware/` | the FX2 firmware extracted from the EEPROM, and what each on-board firmware is; see `firmware/README.md` |

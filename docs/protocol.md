@@ -316,6 +316,87 @@ pulses) for 150 s at 500 ms/div: every period exactly 500 samples across
 about 1500 reads, so no sample was lost or repeated and the sample clock is
 within about 13 ppm (one 2 ms sample over 150 s).
 
+## Signal generator (DDS)
+
+From `HTHardDll.dll` (`dds*`, `dsoGetDDSCali`) and USB traces of
+`Scope.exe` driving every generator mode. All commands are ordinary bulk
+commands; none has a reply. FPGA versions from `0xC000` (the tested unit
+has `0xD001`) take the encodings below; older FPGAs are not covered.
+
+| Command | Bytes | Meaning |
+|---|---|---|
+| `30 00 x 00` | 4 | output on (`x` = 0) or off (`x` = 1) |
+| `34 00 c h` | 4 | mode: `c` flags, `h` modulation source channel |
+| `35 00 ...` | 28 | carrier: frequency, amplitude, offset, burst, modulation depth |
+| `31 00 f:6` | 8 | modulation frequency |
+| `31 00 d:4` | 6 | sample clock divider of the arbitrary-waveform mode |
+| `33 00 n-1:2` | 4 | waveform length `n`, followed by the samples |
+| `32 cnt s:2...` | 2 + 2 cnt | up to 250 samples (u16 LE) |
+
+Mode flags `c`: `0x01` DDS (phase accumulator), `0x02` modulation taken
+from scope input `h` (0 = CH1) instead of the internal oscillator, `0x04`
+burst, `0x08` AM, `0x10` FM, `0x40` burst trigger. AM and FM exclude each
+other (the driver clears `0x10` when both are set). `Scope.exe` fires a
+burst with `c | 0x40` followed by `c`. `c` = 0 selects the
+arbitrary-waveform mode.
+
+Carrier command (`ddsSetFAOC`), fields little-endian, values truncated
+toward zero:
+
+| Offset | Size | Value |
+|---|---|---|
+| 2 | 6 | frequency word: `f[Hz] * 1408062.41402888` (2^48 / 199.902 MHz) |
+| 8 | 4 | offset: `(1 - offset[mV] / 3500) * 2^22`, offset clamped to +-3500 mV |
+| 12 | 2 | amplitude: `amplitude[mV] * 2048 * cal / 3500`, amplitude at most 3500 mV |
+| 14 | 2 | burst cycles minus 1 (0 for 0 or 1) |
+| 16 | 4 | AM: `(2 - depth) * 2^21`; FM: 0 |
+| 20 | 2 | AM: `depth * 1023.5`; FM: `deviation / f_mod * 2048` (modulation index) |
+| 26 | 1 | 1 |
+
+`Scope.exe` sends depth 0.5 also when no modulation is selected. `cal` is
+the generator calibration: EEPROM `0x15E0`, word 1 / 1024, replaced by 1.0
+outside 0.8..1.2 (`0x03AD`, 0.919, on the tested unit). The modulation
+frequency word uses the same scale as the carrier.
+
+Waveforms are computed by the host: 4096 points, codes 0..4095 with 2048
+at 0 V. In DDS mode each sample is sent as `code - 2048` (signed);
+`Scope.exe` computes `code = 2048 - 2047 * y` for a shape `y` in -1..1.
+Phase, duty cycle and the shape change only the samples; frequency,
+amplitude and offset only the carrier command. A frequency sweep is done by
+the host as well, one carrier command per step.
+
+Arbitrary-waveform mode (`ddsSetFrequency`): the samples are played at
+200 MHz / `d` and sent unsigned, `(code - 2048) * cal + 2048`. For
+`f <= 200 kHz`, `d = floor(97656.25 / f)` and one period of
+`n = floor(200e6 / (f * d))` samples; if `d` comes out 0, or for
+`f > 200 kHz`, `d = 0` and `p = floor(2048 * f / 200e6)` periods (at least
+one) of `n = floor(p * 200e6 / f)` samples. `n` is at most 2048. The
+divider is sent with the output off (`30` off, `31`, `30` on).
+
+Sequences of `Scope.exe`: enabling or changing the shape sends `34`, the
+waveform, `35`, then `30` on; AM/FM sends `31` (modulation frequency)
+before `35`; the arbitrary mode sends `34 00 00 00`, the divider and the
+waveform.
+
+Seen on hardware (tested unit, CH1 and a multimeter):
+
+- `cal` is the gain of the whole output stage, not of the amplitude only:
+  with the DLL's encoding a 1 V offset measures 1.10 V (1 / 0.919) while
+  the amplitude is right. `Scope.exe` therefore sets offsets 1/cal too
+  large. The capture tool sends `offset * cal` in the offset field.
+- The waveform comes out as `y`, not inverted: the inversion of
+  `code = 2048 - 2047 * y` is undone by the output stage.
+- Burst: the trigger flag has to stay set for a while. `c | 0x40`
+  followed by `c` about 1 ms later emits nothing; 1 ms and more emits the
+  burst (`Scope.exe` holds it about 12 ms).
+- AM: the envelope runs from `1 - depth` to 1 times the amplitude.
+- FM: the output is an unmodulated sine at half the carrier frequency, for
+  any index, with `Scope.exe` too. The 16-bit field limits the index to
+  less than 32 anyway.
+- Arbitrary mode: the sample clock is 200 MHz / (`d` + 1), not / `d`, so
+  1000 Hz requested (`d` = 97) gives 996.5 Hz. Full scale is +-3.5 V; the
+  carrier's amplitude and offset do not apply.
+
 ## Behaviour seen on hardware
 
 - After relays or offset DACs change, the input drifts for a few ms; the
@@ -323,8 +404,9 @@ within about 13 ppm (one 2 ms sample over 150 s).
   and restarts the capture.
 - The front LED blinks green while the host captures continuously and red
   when idle; no command sets it.
-- The Windows software sends `30 00 01 00` once before the first start; its
-  effect is unknown (not the LED). The tool does not send it.
+- The Windows software sends `30 00 01 00` once before the first start: it
+  switches the generator output off (see above). The capture tool does not
+  send it.
 - Crosstalk to the neighbouring channel is about 2 codes in the 2-channel
   500 MSa/s mode and at most 1 code otherwise.
 - A channel driven far beyond its input range is reported to corrupt the
