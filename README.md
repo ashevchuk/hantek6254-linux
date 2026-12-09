@@ -160,8 +160,10 @@ python3 hantek6254.py dds off
 - `--amplitude` is the peak voltage (0..3.5 V), `--offset` the DC offset
   (-3.5..3.5 V), both at the output into a high-impedance load.
 - `--am DEPTH` modulates the amplitude between `1 - DEPTH` and 1 of the
-  set amplitude; `--mod-source N` takes the modulating signal from scope
-  input N instead of the internal oscillator (not tested).
+  set amplitude. `--mod-source N` asks for the modulating signal from scope
+  input N instead of the internal oscillator; on the tested unit the
+  amplitude then stays at about `1 - DEPTH/2` whatever the input carries,
+  with the vendor software as well.
 - `--cycles N` arms a burst of N periods; each `dds trigger` emits one.
 - The sweep is stepped by the host (as the vendor software does): it runs
   until Ctrl-C or `--count` sweeps, with `--steps + 1` frequencies per

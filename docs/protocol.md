@@ -395,6 +395,11 @@ Seen on hardware (tested unit, CH1 and a multimeter):
 - FM: the output is an unmodulated sine at half the carrier frequency, for
   any index, with `Scope.exe` too. The 16-bit field limits the index to
   less than 32 anyway.
+- Modulation from a scope input (flag `0x02`): with the 1 kHz probe
+  compensation square wave on CH2 and `h` = 1, the AM output has a constant
+  envelope of about `1 - depth / 2` times the amplitude, for any input range
+  of CH2 and with CH2 disabled; FM stays an unmodulated half-frequency
+  sine. `Scope.exe`, sending the same commands, behaves the same.
 - Arbitrary mode: the sample clock is 200 MHz / (`d` + 1), not / `d`, so
   1000 Hz requested (`d` = 97) gives 996.5 Hz. Full scale is +-3.5 V; the
   carrier's amplitude and offset do not apply.
